@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "Wuxia Combat",
+  "description": "Fluid stickman martial arts combat with procedural Bezier choreography, wuxia styles, and cinematic finishers.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
