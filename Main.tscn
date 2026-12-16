@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" uid="uid://c41fq6pqug1ur" path="res://Game.gd" id="1"]
+
+[node name="Wuxia" type="Node2D" unique_id=1109659745]
+script = ExtResource("1")

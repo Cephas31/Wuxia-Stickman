@@ -1,0 +1,103 @@
+------ editable-test ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+V2_TESTS_PASS
+POLISH_TESTS_PASS dash_recoil=valid special_pause_resume=valid ring=0_50_100 transitions=valid sound_effects=10
+SELF_TEST_PASS samples=3922 punches=3 directional=valid special=6 meter=60seconds retreat=valid dash=valid KO=valid feet=valid
+------ all_moves_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+ALL_MOVES_CHECKS_PASS pose_samples=3636 attacks=18 reference_poses=15 blood=bounded_contact_only countdown=pause_practice_timeout_draw
+------ batch3_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+STYLE 0 hits=54 result=Victory
+STYLE 1 hits=46 result=Opponent wins
+STYLE 2 hits=72 result=Opponent wins
+STYLE 3 hits=62 result=Opponent wins
+SPECIAL 0 contacts=6
+SPECIAL 1 contacts=6
+SPECIAL 2 contacts=6
+SPECIAL 3 contacts=6
+BATCH3_PASS frames=11115 contacts=234 tournament=3 survival_carry=190 resume=valid selection=valid
+------ dual_direction_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+MIRROR -1 contacts=1
+MIRROR 1 contacts=1
+TRIPLE_TAP [0, 1, 2]
+HOLD_PUNCH [0, 7]
+SKYRIDER -1 travel=421.962395840109 height=74.0356666666666 contacts=1
+SKYRIDER 1 travel=421.962395840109 height=74.0356666666666 contacts=1
+DOUBLE_DASH_PASS
+DUAL_DIRECTION_PASS two_sided_survival=valid wave_completion=valid camera=859.524347441673
+------ movement_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+MOTION_CHECKS_PASS support_lock=30_60_120fps limbs=constant straight_punches=4 foot_crossing=none ground=checked rolls=removed
+------ music_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+MUSIC_PASS length=31.3043537139893 settings=[P: (390.0, 36.0), S: (500.0, 640.0)]
+WARNING: 4 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2609)
+ERROR: 2 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)
+------ super_checks ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SHARED_MILESTONE_PASS
+COMBO_PASS Special style=0 side=-1 damage=104.0
+COMBO_PASS Super1 style=0 side=-1 damage=130.0
+COMBO_PASS Super2 style=0 side=-1 damage=176.0
+COMBO_PASS Special style=0 side=1 damage=104.0
+COMBO_PASS Super1 style=0 side=1 damage=130.0
+COMBO_PASS Super2 style=0 side=1 damage=176.0
+COMBO_PASS Special style=1 side=-1 damage=104.0
+COMBO_PASS Super1 style=1 side=-1 damage=130.0
+COMBO_PASS Super2 style=1 side=-1 damage=176.0
+COMBO_PASS Special style=1 side=1 damage=104.0
+COMBO_PASS Super1 style=1 side=1 damage=130.0
+COMBO_PASS Super2 style=1 side=1 damage=176.0
+COMBO_PASS Special style=2 side=-1 damage=105.92
+COMBO_PASS Super1 style=2 side=-1 damage=130.0
+COMBO_PASS Super2 style=2 side=-1 damage=176.0
+COMBO_PASS Special style=2 side=1 damage=105.92
+COMBO_PASS Super1 style=2 side=1 damage=130.0
+COMBO_PASS Super2 style=2 side=1 damage=176.0
+COMBO_PASS Special style=3 side=-1 damage=104.0
+COMBO_PASS Super1 style=3 side=-1 damage=130.0
+COMBO_PASS Super2 style=3 side=-1 damage=176.0
+COMBO_PASS Special style=3 side=1 damage=104.0
+COMBO_PASS Super1 style=3 side=1 damage=130.0
+COMBO_PASS Super2 style=3 side=1 damage=176.0
+COUNTER_AND_WHIFf_PASS
+WARNING: 4 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2609)
+ERROR: 2 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)
+------ survival_stress ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+SURVIVAL_PLAYER_REAL_LEFT_RIGHT_PASS
+SURVIVAL_AI_TWO_SIDES_PASS hits=30 result=Opponent wins
+------ preinstall_review ------
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+MATCH 0 result=Victory hits=58 retreats=8 seconds_remaining=76.8500000000025
+MATCH 1 result=Opponent wins hits=46 retreats=8 seconds_remaining=88.5500000000018
+MATCH 2 result=Victory hits=64 retreats=9 seconds_remaining=71.8333333333361
+MATCH 3 result=Victory hits=55 retreats=11 seconds_remaining=72.3000000000027
+MATCH 4 result=Victory hits=61 retreats=8 seconds_remaining=72.7166666666694
+MATCH 5 result=Opponent wins hits=67 retreats=10 seconds_remaining=65.8000000000031
+MATCH 6 result=Opponent wins hits=59 retreats=9 seconds_remaining=69.3833333333362
+MATCH 7 result=Victory hits=41 retreats=6 seconds_remaining=90.7666666666683
+MATCH 8 result=Victory hits=45 retreats=6 seconds_remaining=87.9166666666685
+MATCH 9 result=Victory hits=63 retreats=9 seconds_remaining=71.4500000000028
+MATCH 10 result=Victory hits=68 retreats=10 seconds_remaining=73.4666666666693
+MATCH 11 result=Victory hits=41 retreats=6 seconds_remaining=85.7333333333353
+REVIEW_PASS frames=32966 hits=668 retreats=100 KOs=12 timeouts=0 special_stages=81 touch_special=[10, 1, 2, 5, 6, 16]
+WARNING: 4 ObjectDB instances were leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2609)
+ERROR: 2 resources still in use at exit (run with --verbose for details).
+   at: clear (core/io/resource.cpp:822)
