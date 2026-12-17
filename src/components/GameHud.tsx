@@ -1,4 +1,4 @@
-import { Pause, Settings, Check } from 'lucide-react';
+import { Pause, Settings, Check, BookOpen } from 'lucide-react';
 import { ARENAS, MODE_NAMES } from '../game/constants';
 import { HudSnapshot } from '../game/types';
 
@@ -6,6 +6,7 @@ interface GameHudProps {
   hud: HudSnapshot;
   arenaChoice: number;
   onPause: () => void;
+  onOpenMoveList: () => void;
   onOpenSettings: () => void;
   onFinishControlEdit: () => void;
 }
@@ -14,6 +15,7 @@ export function GameHud({
   hud,
   arenaChoice,
   onPause,
+  onOpenMoveList,
   onOpenSettings,
   onFinishControlEdit,
 }: GameHudProps) {
@@ -77,7 +79,11 @@ export function GameHud({
           </div>
           <div className="mt-1 text-[11px] tracking-wide text-[#e5d5b0]/90 whitespace-nowrap">
             {arenaName} · {MODE_NAMES[hud.mode]}
-            {hud.mode >= 3 ? ` · Stage ${hud.stage}` : ''}
+            {hud.mode >= 4
+              ? ` · Level ${hud.stage}/10`
+              : hud.mode === 3
+              ? ` · Stage ${hud.stage}`
+              : ''}
           </div>
           <div className="pointer-events-auto mt-2 flex items-center gap-2">
             {hud.editingControls ? (
@@ -98,6 +104,14 @@ export function GameHud({
                   className="flex h-9 w-9 items-center justify-center rounded-sm border border-[#b69254]/70 bg-[#1c2022]/90 text-[#eedcb6] hover:bg-[#2a3033] transition-colors cursor-pointer"
                 >
                   <Pause className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenMoveList}
+                  aria-label="Move List"
+                  className="flex h-9 w-9 items-center justify-center rounded-sm border border-[#b69254]/70 bg-[#1c2022]/90 text-[#eedcb6] hover:bg-[#2a3033] transition-colors cursor-pointer"
+                >
+                  <BookOpen className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
@@ -159,13 +173,15 @@ export function GameHud({
           <span aria-hidden="true">·</span>
           <span>J / Z: Punch (Hold: Palm)</span>
           <span aria-hidden="true">·</span>
-          <span>K / X: Kick (Up+K: Air Combo · Back+K: Back Kick · Hold: Sky-Rider)</span>
+          <span>K / X: Kick (Up+K: Air · Down+K / U: 4-Kick Spin · Back+K: Back · Hold: Sky-Rider)</span>
           <span aria-hidden="true">·</span>
-          <span>I / C: Sweep</span>
+          <span>I / C: Sweep (20% Meter)</span>
+          <span aria-hidden="true">·</span>
+          <span>E / G: Smackdown (25% Meter)</span>
           <span aria-hidden="true">·</span>
           <span>L: Guard</span>
           <span aria-hidden="true">·</span>
-          <span>Shift: Dash</span>
+          <span>Shift: Dash Punch</span>
           <span aria-hidden="true">·</span>
           <span>Space: Jump</span>
           <span aria-hidden="true">·</span>

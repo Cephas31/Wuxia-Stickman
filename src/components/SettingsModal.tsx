@@ -98,8 +98,8 @@ export function SettingsModal({
                 }
                 className="w-full rounded-sm border border-[#b69254]/40 bg-[#1e2427] px-2.5 py-2 text-xs text-[#f2e4c2]"
               >
-                <option value="auto">Auto (Touch Devices)</option>
                 <option value="always">Always Show</option>
+                <option value="auto">Touch Devices Only</option>
                 <option value="off">Hidden</option>
               </select>
             </div>

@@ -17,10 +17,17 @@ import {
   STYLE_BASIC_COMBOS,
   STYLE_SPECIAL_DAMAGE,
   STYLE_SPECIAL_SEQUENCES,
+  SURVIVAL_MAX_HP,
   VIEWPORT_H,
   VIEWPORT_W,
 } from './constants';
-import { advanceMotion, captureTransitionFrom, createMotion, resolvePose } from './poses';
+import {
+  advanceMotion,
+  captureTransitionFrom,
+  clampMotionFeet,
+  createMotion,
+  resolvePose,
+} from './poses';
 import {
   clamp,
   createSashChain,
@@ -28,6 +35,7 @@ import {
   drawFluidFighter,
   lerp,
   lerpV,
+  smoothstep,
   stepSashChain,
 } from './rig';
 import {
@@ -129,6 +137,16 @@ export class WuxiaEngine {
   public survivalHp = MAX_HP;
   public carriedPoints = 0;
   public carriedMilestone = 0;
+  private survivalKills = 0;
+  private survivalElapsed = 0;
+  private survivalLevelRemaining = 60;
+  private survivalSpawnTimer = 0;
+  private survivalNextSide = 1;
+  private survivalPendingSides: number[] = [];
+  private survivalFocusUid = -1;
+  private survivalAttackerUid = -1;
+  private survivalTurnTimer = 0;
+  private nextSurvivalUid = 2;
 
   public running = false;
   public over = false;
@@ -152,6 +170,8 @@ export class WuxiaEngine {
   public challengeGoal = 3;
   public announcement = '';
   public announcementTime = 0;
+  private levelBanner = '';
+  private levelBannerTime = 0;
 
   public effects: Particle[] = [];
   public blood: BloodParticle[] = [];
@@ -205,7 +225,7 @@ export class WuxiaEngine {
       controlScale: 1.0,
       difficulty: 1,
       aggression: 0.65,
-      showTouchControls: 'auto',
+      showTouchControls: 'always',
       controls: structuredClone(DEFAULT_CONTROLS),
       joystickCenter: { ...DEFAULT_JOYSTICK_CENTER },
       styleChoice: 0,
@@ -237,6 +257,14 @@ export class WuxiaEngine {
           controls: { ...DEFAULT_CONTROLS, ...(data.settings.controls || {}) },
           joystickCenter: data.settings.joystickCenter || { ...DEFAULT_JOYSTICK_CENTER },
         };
+        if (!data.controlsAlwaysDefaulted && this.settings.showTouchControls === 'auto') {
+          this.settings.showTouchControls = 'always';
+        }
+        if (!data.bigPunchKickLayout) {
+          this.settings.controls = { ...DEFAULT_CONTROLS };
+        } else if (!data.smackdownControlLayout && !this.settings.controls.Smackdown) {
+          this.settings.controls.Smackdown = { ...DEFAULT_CONTROLS.Smackdown };
+        }
       }
       if (data.progress) {
         this.progress = { ...this.progress, ...data.progress };
@@ -250,7 +278,13 @@ export class WuxiaEngine {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ settings: this.settings, progress: this.progress })
+        JSON.stringify({
+          settings: this.settings,
+          progress: this.progress,
+          controlsAlwaysDefaulted: true,
+          bigPunchKickLayout: true,
+          smackdownControlLayout: true,
+        })
       );
     } catch {
       // Ignore quota errors
@@ -321,10 +355,10 @@ export class WuxiaEngine {
     const isPlayer = uid === 0;
     const isMirror = !isPlayer && st.id === this.settings.styleChoice;
     const altPalettes = [
-      { color: '#3b4a54', rim: '#8bb4c9', sash: '#e6b85c', headband: '#e06443' },
-      { color: '#2b5963', rim: '#8ce0e8', sash: '#f7d888', headband: '#ff8ca1' },
-      { color: '#5c231c', rim: '#f09475', sash: '#ffd25a', headband: '#6de3cf' },
-      { color: '#3d304f', rim: '#bfa3eb', sash: '#79e6d4', headband: '#f28f79' },
+      { color: '#14325c', rim: '#6ba4d9', sash: '#e8bf5a', headband: '#d45a3a' },
+      { color: '#5c1428', rim: '#e88aa0', sash: '#f7d888', headband: '#f5e8cc' },
+      { color: '#b55214', rim: '#f5a45b', sash: '#ffd25a', headband: '#6e1911' },
+      { color: '#8f5d10', rim: '#e5b350', sash: '#2a7d72', headband: '#3b1c0c' },
     ];
     const alt = altPalettes[(st.id + uid) % altPalettes.length];
 
@@ -336,7 +370,8 @@ export class WuxiaEngine {
 
     const hbCount = st.id === 3 ? 9 : st.id === 0 ? 5 : 6;
     const ptCount = st.id === 1 ? 9 : 7;
-    const hemCount = st.id === 1 ? 9 : 5;
+    const hemCount = st.id === 1 ? 9 : 7;
+    const baseMaxHp = isPlayer && (this.mode === 4 || this.mode === 5) ? SURVIVAL_MAX_HP : MAX_HP;
 
     const f: Fighter = {
       uid,
@@ -353,8 +388,8 @@ export class WuxiaEngine {
       sashColor: sash,
       headbandColor,
       auraColor: aura,
-      hp: MAX_HP,
-      maxHp: MAX_HP,
+      hp: baseMaxHp,
+      maxHp: baseMaxHp,
       energy: 100,
       gait: 0,
       walk: 0,
@@ -369,6 +404,7 @@ export class WuxiaEngine {
       pendingActions: [],
       aerialDrive: 0,
       airComboStage: -1,
+      kickChainStage: -1,
       comboChainTimer: 0,
       indices: [0, 0, 0],
       stun: 0,
@@ -381,6 +417,7 @@ export class WuxiaEngine {
       guardLock: 0,
       guardRecoil: 0,
       sweepCd: 0,
+      smackCd: 0,
       gutBend: 0,
       think: 0,
       plan: 'approach',
@@ -413,6 +450,8 @@ export class WuxiaEngine {
       retreat: 0,
       rest: 0,
       chargeCd: 0,
+      assistCd: 2.4 + Math.random() * 2.2,
+      naked: false,
       attackFacing: face,
       evade: '',
       evadeT: 0,
@@ -437,6 +476,10 @@ export class WuxiaEngine {
       springChestLag: 0,
       springHeadWhip: 0,
       squashBias: 1,
+      throwVictimUid: -1,
+      throwCapturedByUid: -1,
+      throwProgress: 0,
+      throwDir: face,
     };
     f.motion = createMotion(f);
     return f;
@@ -483,7 +526,59 @@ export class WuxiaEngine {
     this.cracks = [];
     this.slashLines = [];
     this.eclipseAlpha = 0;
+    this.survivalKills = 0;
+    this.survivalElapsed = 0;
+    this.survivalLevelRemaining = 60;
+    this.survivalSpawnTimer = 0;
+    this.survivalNextSide = 1;
+    this.survivalPendingSides = [];
+    this.survivalFocusUid = 1;
+    this.survivalAttackerUid = 1;
+    this.survivalTurnTimer = 1.4;
+    this.nextSurvivalUid = 2;
+    this.levelBanner = '';
+    this.levelBannerTime = 0;
     this.clearInputs();
+  }
+
+  private isSurvivalEnemy(f: Fighter): boolean {
+    return (this.mode === 4 || this.mode === 5) && f !== this.fighters[0];
+  }
+
+  private spawnSurvivalEnemy(side: number, styleId: number): Fighter {
+    const p = this.fighters[0];
+    const px = p ? p.x : 1100;
+    let spawnX = clamp(px + side * 490, LEFT_EDGE + 36, RIGHT_EDGE - 36);
+    if (side < 0 && px < LEFT_EDGE + 95) {
+      spawnX = clamp(px + 490, LEFT_EDGE + 36, RIGHT_EDGE - 36);
+    } else if (side > 0 && px > RIGHT_EDGE - 95) {
+      spawnX = clamp(px - 490, LEFT_EDGE + 36, RIGHT_EDGE - 36);
+    }
+    const uid = this.nextSurvivalUid++;
+    const face = spawnX >= px ? -1 : 1;
+    const e = this.makeFighter(spawnX, face, uid, styleId);
+    // Level 1 -> Level 10 progressive toughness: ~6-7 punches at Lv1 up to ~15-16 punches at Lv10
+    const level = clamp(this.stage, 1, 10);
+    const targetEffectiveHp = 54 + (level - 1) * 9;
+    const shortHp = Math.round(targetEffectiveHp / Math.max(0.75, e.stats.defense));
+    e.hp = shortHp;
+    e.maxHp = shortHp;
+    e.naked = true;
+    e.think = 0.25 + Math.random() * 0.2;
+    e.assistCd = 0.65 + Math.random() * 0.55;
+    return e;
+  }
+
+  private getPrimarySurvivalRivalUid(): number {
+    const p = this.fighters[0];
+    const alive = this.fighters.slice(1).filter((e) => e.hp > 0);
+    if (alive.length === 0) return -1;
+    if (alive.some((e) => e.uid === this.survivalFocusUid)) {
+      return this.survivalFocusUid;
+    }
+    const nearest = this.nearestEnemy(p);
+    this.survivalFocusUid = nearest.uid;
+    return nearest.uid;
   }
 
   public startMatch(): void {
@@ -495,6 +590,7 @@ export class WuxiaEngine {
       return;
     }
 
+    const isSurvival = this.mode === 4 || this.mode === 5;
     if (this.campaignNext) {
       this.stage += 1;
       this.settings.enemyChoice = (this.settings.styleChoice + this.stage) % 4;
@@ -502,8 +598,8 @@ export class WuxiaEngine {
       this.resetMatch();
       this.fighters[0].points = this.carriedPoints;
       this.fighters[0].milestoneUsed = this.carriedMilestone;
-      if (this.mode === 4) {
-        this.fighters[0].hp = clamp(this.survivalHp + 65, 1, MAX_HP);
+      if (isSurvival) {
+        this.fighters[0].hp = clamp(this.survivalHp + 65, 1, this.fighters[0].maxHp);
       }
     } else {
       this.campaignNext = false;
@@ -514,36 +610,35 @@ export class WuxiaEngine {
 
     this.campaignActive = this.mode >= 3;
     this.practice = this.mode === 1;
-    this.watch = this.mode === 2;
+    this.watch = this.mode === 2 || this.mode === 5;
 
-    if (this.mode === 4) {
-      // Survival multi-rival waves
+    if (isSurvival) {
+      // Levels 1-10 Survival & Watch AI Survival: bare-bodied enemies approach from both directions
       this.fighters[0].x = 1100;
-      this.fighters[1].x = 1480;
-      const waveHp = 125 + Math.min(this.stage * 18, 130);
-      this.fighters[1].hp = waveHp;
-      this.fighters[1].maxHp = waveHp;
-
-      const left = this.makeFighter(720, 1, 2, (this.settings.enemyChoice + 1) % 4);
-      left.hp = waveHp;
-      left.maxHp = waveHp;
-      left.think = 0.35;
-      this.fighters.push(left);
-
-      if (this.stage >= 3) {
-        const third = this.makeFighter(1760, -1, 3, (this.settings.enemyChoice + 2) % 4);
-        third.hp = waveHp;
-        third.maxHp = waveHp;
-        third.think = 0.65;
-        this.fighters.push(third);
-      }
+      const rightEnemy = this.spawnSurvivalEnemy(1, this.settings.enemyChoice);
+      const leftEnemy = this.spawnSurvivalEnemy(-1, (this.settings.enemyChoice + 1) % 4);
+      this.fighters = [this.fighters[0], rightEnemy, leftEnemy];
+      this.survivalFocusUid = rightEnemy.uid;
+      this.survivalAttackerUid = rightEnemy.uid;
+      this.survivalTurnTimer = 1.4;
+      this.survivalNextSide = 1;
+      this.survivalPendingSides = [];
       this.cameraX = this.fighters[0].x - VIEWPORT_W * 0.5;
+      this.levelBanner = 'LEVEL 1 / 10';
+      this.levelBannerTime = 2.0;
     }
 
     this.screen = 'PLAYING';
     this.running = true;
     this.over = false;
-    this.announce('Up+Punch: Uppercut · Up+Kick: Air Leg Combo · Hold Punch: Palm · Hold Kick: Sky-Rider', 5.5);
+    this.announce(
+      this.mode === 5
+        ? `Watch AI Survival · Level 1/10`
+        : this.mode === 4
+        ? `Survival · Level 1/10 · Fight!`
+        : 'Up+Kick: Air · Down+Kick or U/V: 4-Kick Spin · Dash: Torso Launch',
+      5.5
+    );
     this.emitHud();
   }
 
@@ -651,6 +746,8 @@ export class WuxiaEngine {
     if (!p) return;
 
     if (code === 'Space') this.performAction(p, 'jump');
+    else if (code === 'KeyU' || code === 'KeyV') this.performAction(p, 'SpinKick');
+    else if (code === 'KeyE' || code === 'KeyG') this.performAction(p, 'Smackdown');
     else if (code === 'KeyH' || code === 'KeyQ') this.performAction(p, 'Special');
     else if (code === 'Digit1') this.performAction(p, 'Super1');
     else if (code === 'Digit2') this.performAction(p, 'Super2');
@@ -801,6 +898,9 @@ export class WuxiaEngine {
   private faceAttack(f: Fighter, dir: Vec2): void {
     const pref = Math.abs(dir.x) > 0.35 && f === this.fighters[0] && !this.watch ? Math.sign(dir.x) : 0;
     const rival = this.nearestEnemy(f, pref);
+    if (f === this.fighters[0] && rival !== f && rival.hp > 0) {
+      this.survivalFocusUid = rival.uid;
+    }
     let facing = Math.sign(rival.x - f.x);
     if (Math.abs(dir.x) > 0.35 && f === this.fighters[0] && !this.watch) {
       facing = Math.sign(dir.x);
@@ -874,12 +974,23 @@ export class WuxiaEngine {
     } else if (f.style === 1 && f.specialKind === 0 && moveId === 46) {
       f.y = Math.max(f.y, 48);
       f.vy = -120;
+    } else if (f.style === 2 && moveId === 54) {
+      f.y = Math.max(f.y, 1);
+      f.vy = 260;
+    } else if (f.style === 3 && f.specialKind === 0 && moveId === 57) {
+      f.specialCrossed = false;
+      f.crossTime = 0;
+      f.y = Math.max(f.y, 24);
+      f.vy = 165;
+    } else if (f.style === 3 && moveId === 58) {
+      f.y = Math.max(f.y, 44);
+      f.vy = -120;
     }
     if (f.specialKind === 2 && f.specialStage > 0) {
       f.y = Math.max(f.y, 1);
       f.vy = f.specialStage === 1 ? 365 : 145;
     }
-    if (f.specialKind === 2 && this.specialFinal(f) && moveId === 17) {
+    if (f.specialKind === 2 && this.specialFinal(f) && (moveId === 17 || moveId === 58)) {
       f.vy = -380;
     }
     if (f.specialStage === 0) {
@@ -915,7 +1026,59 @@ export class WuxiaEngine {
 
   private performAction(f: Fighter, kind: string, bufferedDir: Vec2 | null = null): void {
     if (!this.running || this.koTime > 0 || f.specialStage >= 0 || f.hp <= 0) return;
-    if (f.stun > 0) return;
+
+    // Allow MP to break out of active guard or light block-stagger to throw back punches/counters
+    const canGuardCounter =
+      f === this.fighters[0] &&
+      (f.guard || (f.reaction === 'stagger' && f.stun <= 0.16 && f.guardRecoil > 0)) &&
+      kind !== 'jump';
+    if (f.stun > 0 && !canGuardCounter) return;
+    const brokeOutOfGuard = canGuardCounter && f.guard;
+    if (canGuardCounter) {
+      f.stun = 0;
+      f.guard = false;
+      f.reaction = '';
+      f.guardCd = 0.25;
+      f.guardRecoil = 0;
+      f.invulnerable = Math.max(f.invulnerable, 0.16);
+      if (brokeOutOfGuard) {
+        f.meter = Math.min(100, f.meter + 5);
+        this.rings.push(
+          {
+            x: f.x + f.face * 24,
+            y: FLOOR_Y - f.y - 88,
+            life: 0.24,
+            maxLife: 0.24,
+            heavy: true,
+            color: '#f3cf80',
+            angle: 0,
+          },
+          {
+            x: f.x + f.face * 24,
+            y: FLOOR_Y - f.y - 88,
+            life: 0.18,
+            maxLife: 0.18,
+            heavy: false,
+            color: '#ffffff',
+            angle: 0.4,
+          }
+        );
+        this.spawnBurst(f.x + f.face * 26, FLOOR_Y - f.y - 88, '#f3cf80', 12);
+        for (const rival of this.fighters.slice(1)) {
+          if (rival.hp > 0 && Math.abs(rival.x - f.x) < 128 && rival.specialStage < 0) {
+            const pushSign = Math.sign(rival.x - f.x) || f.face;
+            rival.vx = pushSign * 210;
+            rival.stun = Math.max(rival.stun, 0.14);
+          }
+        }
+        this.announce('Guard Counter!', 1.1);
+      }
+    }
+
+    // Survival enemies are strictly limited to Punch, Kick, Sweep, and Punch/Kick combos
+    if (this.isSurvivalEnemy(f) && kind !== 'Punch' && kind !== 'Kick' && kind !== 'Sweep') {
+      return;
+    }
 
     if (kind === 'Dash' || kind === 'BurstDash') {
       if ((f.dashCd <= 0 || (kind === 'BurstDash' && f.dashCd > 0.32)) && f.energy >= 10) {
@@ -947,6 +1110,10 @@ export class WuxiaEngine {
           }
         }
         f.dashTotal = f.dash;
+        if (f.y <= 1 && dir * f.face >= 0) {
+          f.attackFacing = f.face;
+          this.beginAttack(f, 47);
+        }
         this.audio.playSfx('dash', this.settings.soundEnabled);
       }
       return;
@@ -1027,14 +1194,14 @@ export class WuxiaEngine {
       f.guard = false;
     }
 
-    if (f.attack >= 0 || f.cooldown > 0 || f.airComboStage >= 0) {
+    if (f.attack >= 0 || f.cooldown > 0 || f.airComboStage >= 0 || f.kickChainStage >= 0) {
       const aim =
         bufferedDir ?? (f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 });
-      if (f.airComboStage >= 0) return;
+      if (f.airComboStage >= 0 || f.kickChainStage >= 0) return;
       if (f.queue === '') {
         f.queue = kind;
         f.queuedDirection = aim;
-      } else if (f === this.fighters[0] && !this.watch && f.pendingActions.length < 3) {
+      } else if (((f === this.fighters[0] && !this.watch) || this.isSurvivalEnemy(f)) && f.pendingActions.length < 3) {
         f.pendingActions.push({ kind, dir: aim });
       }
       return;
@@ -1043,7 +1210,9 @@ export class WuxiaEngine {
     let moveId = -1;
     const dir =
       bufferedDir ?? (f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 });
-    const isBackKickInput = kind === 'BackKick' || (kind === 'Kick' && f.y <= 15 && dir.x * f.face < -0.4);
+    const isBackKickInput =
+      !this.isSurvivalEnemy(f) &&
+      (kind === 'BackKick' || (kind === 'Kick' && f.y <= 15 && dir.x * f.face < -0.4));
     if (!isBackKickInput) {
       this.faceAttack(f, dir);
     }
@@ -1068,9 +1237,16 @@ export class WuxiaEngine {
       case 'AirLegCombo':
         moveId = 20;
         break;
+      case 'SpinKick':
+        moveId = 48;
+        break;
+      case 'Smackdown':
+        if (f.y > 15) return;
+        moveId = 59;
+        break;
       case 'Punch':
-        if (dir.y < -0.45) moveId = 6;
-        else if (dir.y > 0.45) moveId = 10;
+        if (!this.isSurvivalEnemy(f) && dir.y < -0.45) moveId = 6;
+        else if (!this.isSurvivalEnemy(f) && dir.y > 0.45) moveId = 10;
         else {
           moveId = punchComboSeq[f.indices[0] % punchComboSeq.length];
           f.indices[0] = (f.indices[0] + 1) % punchComboSeq.length;
@@ -1080,12 +1256,15 @@ export class WuxiaEngine {
       case 'Kick':
         if (isBackKickInput) {
           moveId = 18;
-        } else if (dir.y < -0.45) {
+        } else if (!this.isSurvivalEnemy(f) && dir.y < -0.45) {
           // Holding Up + Kick triggers airborne alternating leg combo (body hit on ascent + 3 rapid face kicks before gravity)
           moveId = 20;
-        } else if (f.y > 15) {
+        } else if (!this.isSurvivalEnemy(f) && dir.y > 0.45 && f.y <= 15) {
+          // Holding Down + Kick (or SpinKick / U / V) triggers 2 body kicks -> 1 alternate kick -> spinning face kick
+          moveId = 48;
+        } else if (!this.isSurvivalEnemy(f) && f.y > 15) {
           moveId = Math.abs(dir.x) > 0.4 ? 13 : 9;
-        } else if (dir.x * f.face > 0.45) {
+        } else if (!this.isSurvivalEnemy(f) && dir.x * f.face > 0.45) {
           moveId = 5;
         } else {
           moveId = kickComboSeq[f.indices[1] % kickComboSeq.length];
@@ -1094,18 +1273,38 @@ export class WuxiaEngine {
         }
         break;
       case 'Sweep':
-        moveId = f.y > 15 ? 9 : 8;
+        moveId = f.y > 15 && !this.isSurvivalEnemy(f) ? 9 : 8;
         break;
     }
 
     if (moveId < 0) return;
-    if (moveId === 8) {
-      if (f.sweepCd > 0) {
-        if (f === this.fighters[0]) this.announce('Sweep recovering');
-        return;
+    if (moveId === 8 || moveId === 59) {
+      if (moveId === 8) {
+        if (f.sweepCd > 0) {
+          if (f === this.fighters[0]) this.announce('Sweep recharging');
+          return;
+        }
+        if (f.meter < 20) {
+          if (f === this.fighters[0]) this.announce('Need 20% meter for Sweep');
+          return;
+        }
+      } else if (moveId === 59) {
+        if (f.smackCd > 0) {
+          if (f === this.fighters[0]) this.announce('Smackdown recharging');
+          return;
+        }
+        if (f.meter < 25) {
+          if (f === this.fighters[0]) this.announce('Need 25% meter for Smackdown');
+          return;
+        }
       }
       const target = this.nearestEnemy(f, f.face);
-      if (target.reaction === 'fall' || (target.y <= 1 && target.knockdown)) {
+      if (
+        target.reaction === 'fall' ||
+        target.reaction === 'ko' ||
+        target.throwCapturedByUid >= 0 ||
+        (target.y <= 1 && target.knockdown)
+      ) {
         if (f === this.fighters[0]) this.announce('Opponent already downed');
         return;
       }
@@ -1117,9 +1316,27 @@ export class WuxiaEngine {
       return;
     }
     f.energy -= MOVES[moveId].cost;
-    if (moveId === 8) f.sweepCd = 1.9;
+    if (moveId === 8) {
+      f.meter = Math.max(0, f.meter - 20);
+      f.sweepCd = 4.5;
+    }
+    if (moveId === 59) {
+      f.meter = Math.max(0, f.meter - 25);
+      f.smackCd = 3.0;
+      f.throwVictimUid = -1;
+      f.throwDir = f.face;
+      f.queue = '';
+      f.pendingActions = [];
+      const grabTarget = this.nearestEnemy(f, f.face);
+      const grabGap = Math.abs(grabTarget.x - f.x);
+      if (grabGap > 84 && grabGap < 175) {
+        f.vx = f.face * 320;
+      }
+    }
     this.beginAttack(f, moveId);
-    if (moveId === 20) {
+    if (moveId === 59 && f === this.fighters[0]) {
+      this.announce('Arm-Whip Smackdown!', 1.5);
+    } else if (moveId === 20) {
       f.airComboStage = 0;
       f.y = Math.max(1, f.y);
       f.vy = 495;
@@ -1128,6 +1345,13 @@ export class WuxiaEngine {
       f.pendingActions = [];
       if (f === this.fighters[0]) {
         this.announce('Airborne Alternating Leg Combo!', 1.6);
+      }
+    } else if (moveId === 48) {
+      f.kickChainStage = 0;
+      f.queue = '';
+      f.pendingActions = [];
+      if (f === this.fighters[0]) {
+        this.announce('4-Kick Spin Combo!', 1.5);
       }
     } else if (moveId === 13) {
       f.y = Math.max(1, f.y);
@@ -1139,7 +1363,8 @@ export class WuxiaEngine {
   }
 
   private beginAttack(f: Fighter, id: number): void {
-    captureTransitionFrom(f, resolvePose(f, this.phase), f.specialStage >= 0 || f.hit ? 0.095 : 0.075);
+    const transDur = id === 34 || id === 35 ? 0.025 : f.specialStage >= 0 || f.hit ? 0.085 : 0.07;
+    captureTransitionFrom(f, resolvePose(f, this.phase), transDur);
     f.attack = id;
     f.attackT = 0;
     f.hit = false;
@@ -1161,6 +1386,35 @@ export class WuxiaEngine {
       f.guardCd = 0.45;
     }
     f.guard = next;
+  }
+
+  private queueSurvivalCombo(f: Fighter, canSweep: boolean, gap: number, aggressive: boolean): void {
+    if (f.stun > 0 || f.attack >= 0 || f.queue !== '') return;
+    const roll = Math.random();
+    let seq: string[];
+    if (canSweep && f.meter >= 20 && gap < 105 && roll < 0.055) {
+      seq = ['Sweep'];
+    } else if (roll < (aggressive ? 0.34 : 0.46)) {
+      seq = Math.random() < 0.78 ? ['Punch'] : ['Kick'];
+    } else if (roll < (aggressive ? 0.74 : 0.85)) {
+      const twoHit = [
+        ['Punch', 'Punch'],
+        ['Punch', 'Punch'],
+        ['Punch', 'Kick'],
+      ];
+      seq = twoHit[Math.floor(Math.random() * twoHit.length)];
+    } else {
+      const threeHit = [
+        ['Punch', 'Punch', 'Punch'],
+        ['Punch', 'Punch', 'Punch'],
+        ['Punch', 'Punch', 'Kick'],
+      ];
+      seq = threeHit[Math.floor(Math.random() * threeHit.length)];
+    }
+    this.performAction(f, seq[0], { x: 0, y: 0 });
+    for (let i = 1; i < seq.length; i++) {
+      this.performAction(f, seq[i], { x: 0, y: 0 });
+    }
   }
 
   private aiMove(f: Fighter, other: Fighter, dt: number): number {
@@ -1194,6 +1448,79 @@ export class WuxiaEngine {
       return 0;
     }
 
+    const isSurvival = this.mode === 4 || this.mode === 5;
+    if (isSurvival && f !== this.fighters[0]) {
+      // Surfacing / distant Survival enemies sprint straight toward the MP instead of walking casually
+      if (gap > 175) {
+        this.setGuard(f, false);
+        return f.stun <= 0 ? f.face : 0;
+      }
+
+      const primaryUid = this.getPrimarySurvivalRivalUid();
+      const isMainFocus = f.uid === primaryUid;
+      const isActiveTurn = f.uid === this.survivalAttackerUid;
+      const partner = this.fighters.slice(1).find((e) => e !== f && e.hp > 0);
+      const isPinchingCenter =
+        partner !== undefined &&
+        Math.sign(f.x - other.x) !== Math.sign(partner.x - other.x) &&
+        Math.abs(partner.x - other.x) < 128 &&
+        gap < 142;
+      const levelAggro = Math.min(0.24, (this.stage - 1) * 0.024);
+
+      if (isActiveTurn) {
+        // Active attacker (70% Main, 30% Bystander): proactively closes in and throws multi-hit punch/kick pressure
+        f.think -= dt;
+        if (f.think <= 0) {
+          f.think = clamp((0.25 + Math.random() * 0.22) / (0.85 + levelAggro + this.settings.aggression * 0.5), 0.16, 0.44);
+          if (gap < 126 && other.reaction !== 'fall' && f.stun <= 0 && f.attack < 0 && f.queue === '') {
+            this.setGuard(f, false);
+            this.queueSurvivalCombo(f, f.sweepCd <= 0 && f.meter >= 20, gap, true);
+            return 0;
+          }
+        }
+        if (isPinchingCenter && !isMainFocus && gap < 92) {
+          return f.stun <= 0 ? -f.face : 0;
+        }
+        const guardChance = other.attack >= 0 && gap < 140 && f.energy >= 24 && f.guardLock <= 0 && f.attack < 0 && Math.random() < 0.15;
+        this.setGuard(f, guardChance);
+        if (gap > 98) return f.face;
+        return 0;
+      }
+
+      // Supporting / holding rival: holds mid-ring ready (~140-190px), avoids center-pinning, and fires proactive pokes without running away
+      if (isPinchingCenter) {
+        this.setGuard(f, other.attack >= 0 && gap < 160 && f.energy >= 20 && f.guardLock <= 0);
+        return f.stun <= 0 ? -f.face : 0;
+      }
+
+      f.assistCd = Math.max(0, f.assistCd - dt);
+      if (f.assistCd <= 0 && gap < 142 && other.reaction !== 'fall' && f.stun <= 0 && f.attack < 0 && f.queue === '') {
+        f.assistCd = 1.4 + Math.random() * 1.1;
+        this.setGuard(f, false);
+        this.queueSurvivalCombo(f, f.sweepCd <= 0 && f.meter >= 20, gap, false);
+        return 0;
+      }
+
+      this.setGuard(f, other.attack >= 0 && gap < 160 && f.energy >= 20 && f.guardLock <= 0);
+      if (gap < 130 && f.attack < 0) return f.stun <= 0 ? -f.face : 0;
+      return 0;
+    }
+
+    // AI MP (Watch AI / Watch AI Survival) breaks out of blocking persistent attacks to throw back punches
+    if (
+      f === this.fighters[0] &&
+      (f.guard || f.plan === 'guard') &&
+      (f.guardRecoil > 0.15 || (f.stun > 0 && f.stun <= 0.16)) &&
+      gap < 138 &&
+      other.reaction !== 'fall' &&
+      f.attack < 0
+    ) {
+      f.plan = 'approach';
+      this.performAction(f, 'Punch', { x: 0, y: 0 });
+      this.performAction(f, 'Punch', { x: 0, y: 0 });
+      return 0;
+    }
+
     f.think -= dt;
     if (f.think <= 0) {
       f.think =
@@ -1204,38 +1531,64 @@ export class WuxiaEngine {
         gap < 155 &&
         f.energy >= 20 &&
         f.guardLock <= 0 &&
-        Math.random() < 0.12 + effDiff * 0.12
+        f.guardCd <= 0 &&
+        Math.random() < (f === this.fighters[0] ? 0.08 + effDiff * 0.07 : 0.12 + effDiff * 0.12)
       ) {
         f.plan = 'guard';
       } else if (gap < 65 && Math.random() < 0.18) {
         f.plan = 'retreat';
       }
 
-      if (gap < 150 && f.plan !== 'guard' && Math.random() < this.settings.aggression + 0.15) {
+      if (
+        gap < 150 &&
+        other.reaction !== 'fall' &&
+        f.plan !== 'guard' &&
+        Math.random() < this.settings.aggression + 0.15
+      ) {
         this.setGuard(f, false);
         if (this.canSuper(f, 2) && Math.random() < 0.14) {
           this.performAction(f, 'Super2');
         } else if (this.canSuper(f, 1) && Math.random() < 0.12) {
           this.performAction(f, 'Super1');
-        } else if (f.meter >= 100 && f.hp < MAX_HP * 0.65 && Math.random() < 0.12) {
+        } else if (f.meter >= 100 && f.hp < f.maxHp * 0.65 && Math.random() < 0.12) {
           this.performAction(f, 'Special');
         } else {
           const behindEnemy = this.fighters.some(
             (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 125
           );
-          const canSweep = f.sweepCd <= 0 && other.reaction !== 'fall';
-          let choices = canSweep ? ['Punch', 'Punch', 'Kick', 'Sweep'] : ['Punch', 'Punch', 'Kick'];
-          if (behindEnemy && Math.random() < 0.45) choices = ['BackKick', 'Kick'];
-          else if (other.guard && effDiff >= 1) choices = canSweep ? ['Sweep', 'Kick', 'Sweep'] : ['Kick', 'Punch'];
-          else if (f.style === 1 || gap > 115) choices = ['Kick', 'Kick', 'Punch'];
-          else if (f.style === 2) choices = ['Punch', 'Punch', 'Punch', 'Kick'];
-          else if (f.style === 3) choices = canSweep ? ['Punch', 'Sweep', 'BackKick', 'Kick'] : ['Punch', 'BackKick', 'Kick'];
-          if (other.y > 30 && gap < 140) choices = ['Kick', 'Punch'];
-          this.performAction(f, choices[Math.floor(Math.random() * choices.length)]);
+          const canSweep = f.sweepCd <= 0 && f.meter >= 20 && Math.random() < 0.14;
+          if (behindEnemy && Math.random() < 0.42) {
+            this.performAction(f, 'BackKick');
+          } else if (
+            gap < 112 &&
+            other.y <= 18 &&
+            f.y <= 5 &&
+            f.smackCd <= 0 &&
+            f.meter >= 25 &&
+            Math.random() < 0.08
+          ) {
+            this.performAction(f, 'Smackdown');
+          } else if (other.guard && effDiff >= 1 && canSweep) {
+            this.performAction(f, 'Sweep');
+          } else if (other.y > 30 && gap < 140) {
+            this.performAction(f, Math.random() < 0.62 ? 'Punch' : 'Kick');
+          } else if (Math.random() < 0.74) {
+            // Alternating punches are primary across styles, queuing 2-3 hit punch combinations
+            const hits = Math.random() < 0.45 ? 3 : 2;
+            for (let k = 0; k < hits; k++) {
+              this.performAction(f, 'Punch', { x: 0, y: 0 });
+            }
+          } else {
+            // Secondary kicks & SpinKick mixups
+            const kickChoices = canSweep
+              ? ['Kick', 'Kick', 'SpinKick', 'Sweep']
+              : ['Kick', 'Kick', 'SpinKick'];
+            this.performAction(f, kickChoices[Math.floor(Math.random() * kickChoices.length)]);
+          }
         }
       }
 
-      if (gap > 220 && gap < 440 && f.chargeCd <= 0 && Math.random() < 0.28) {
+      if (gap > 220 && gap < 440 && other.reaction !== 'fall' && f.chargeCd <= 0 && Math.random() < 0.28) {
         this.performAction(f, 'Dash');
         f.chargeCd = 4;
       }
@@ -1307,10 +1660,19 @@ export class WuxiaEngine {
         rem -= step;
       }
 
+      const isSurvival = this.mode === 4 || this.mode === 5;
       if (this.running && !this.practice && this.koTime <= 0) {
-        this.roundRemaining = Math.max(0, this.roundRemaining - dt);
-        if (this.roundRemaining <= 0) {
-          this.finishRound('timeout');
+        if (isSurvival) {
+          this.survivalElapsed += dt;
+          this.survivalLevelRemaining = Math.max(0, this.survivalLevelRemaining - dt);
+          if (this.survivalLevelRemaining <= 0) {
+            this.finishRound('timeout');
+          }
+        } else {
+          this.roundRemaining = Math.max(0, this.roundRemaining - dt);
+          if (this.roundRemaining <= 0) {
+            this.finishRound('timeout');
+          }
         }
       }
       if (this.koTime > 0) {
@@ -1362,17 +1724,25 @@ export class WuxiaEngine {
     this.phase += dt;
     this.shake = Math.max(0, this.shake - dt * 42);
     this.announcementTime = Math.max(0, this.announcementTime - dt);
+    this.levelBannerTime = Math.max(0, this.levelBannerTime - dt);
     this.comboTimer = Math.max(0, this.comboTimer - dt);
     if (this.comboTimer === 0) this.combo = 0;
 
     const player = this.fighters[0];
     if (!player) return;
-    const enemy = this.nearestEnemy(player);
+    const isSurvivalMode = this.mode === 4 || this.mode === 5;
+    let enemy = this.nearestEnemy(player);
+    if (isSurvivalMode && this.watch) {
+      const focused = this.fighters.slice(1).find((e) => e.hp > 0 && e.uid === this.survivalFocusUid);
+      if (focused && Math.abs(enemy.x - player.x) > 85) {
+        enemy = focused;
+      }
+    }
     let direction = this.inputVector().x;
 
     for (const f of this.fighters) {
-      if (f.hp > 0 && f.attack < 0 && f.stun <= 0 && f.specialStage < 0) {
-        let rival = this.nearestEnemy(f);
+      if (f.hp > 0 && f.attack < 0 && f.stun <= 0 && f.specialStage < 0 && f.throwCapturedByUid < 0) {
+        let rival = f === player ? enemy : this.nearestEnemy(f);
         if (f === player && Math.abs(direction) > 0.35 && this.fighters.length > 2) {
           rival = this.nearestEnemy(f, Math.sign(direction));
         }
@@ -1400,6 +1770,35 @@ export class WuxiaEngine {
       (direction * player.face < -0.25 && threat);
     this.setGuard(player, block);
 
+    if (isSurvivalMode) {
+      // 70:30 Main:Bystander engagement coordinator
+      const aliveRivals = this.fighters.slice(1).filter((e) => e.hp > 0);
+      const primaryUid = this.getPrimarySurvivalRivalUid();
+      const mainRival = aliveRivals.find((e) => e.uid === primaryUid);
+      const bystanderRival = aliveRivals.find((e) => e.uid !== primaryUid);
+      this.survivalTurnTimer -= dt;
+      const attackerAlive = aliveRivals.some((e) => e.uid === this.survivalAttackerUid);
+      const mainBusyOrDown =
+        mainRival !== undefined &&
+        (mainRival.stun > 0.25 || mainRival.reaction === 'fall' || mainRival.retreat > 0);
+      if (
+        !attackerAlive ||
+        this.survivalTurnTimer <= 0 ||
+        (this.survivalAttackerUid === primaryUid && mainBusyOrDown && bystanderRival !== undefined)
+      ) {
+        if (aliveRivals.length === 1) {
+          this.survivalAttackerUid = aliveRivals[0].uid;
+          this.survivalTurnTimer = 1.25;
+        } else if (mainRival && bystanderRival) {
+          const pickMain = !mainBusyOrDown && Math.random() < 0.7;
+          this.survivalAttackerUid = pickMain ? mainRival.uid : bystanderRival.uid;
+          this.survivalTurnTimer = pickMain
+            ? 1.35 + Math.random() * 0.65
+            : 1.15 + Math.random() * 0.55;
+        }
+      }
+    }
+
     if (this.watch) direction = this.aiMove(player, enemy, dt);
     this.advanceFighter(player, direction, dt);
     for (const rival of this.fighters.slice(1)) {
@@ -1412,13 +1811,16 @@ export class WuxiaEngine {
         const a = this.fighters[i];
         const b = this.fighters[j];
         if (a.hp <= 0 || b.hp <= 0) continue;
+        if (a.throwCapturedByUid === b.uid || b.throwCapturedByUid === a.uid) continue;
         if (
-          (a.specialStage === 3 &&
-            (a.specialKind === 2 || (a.style === 1 && a.specialKind === 0)) &&
+          (((a.specialStage === 3 &&
+            (a.specialKind === 2 || (a.style === 1 && a.specialKind === 0))) ||
+            (a.specialStage === 2 && a.style === 3 && a.specialKind === 0)) &&
             !a.specialCrossed &&
             a.specialTarget === b.uid) ||
-          (b.specialStage === 3 &&
-            (b.specialKind === 2 || (b.style === 1 && b.specialKind === 0)) &&
+          (((b.specialStage === 3 &&
+            (b.specialKind === 2 || (b.style === 1 && b.specialKind === 0))) ||
+            (b.specialStage === 2 && b.style === 3 && b.specialKind === 0)) &&
             !b.specialCrossed &&
             b.specialTarget === a.uid)
         ) {
@@ -1429,8 +1831,8 @@ export class WuxiaEngine {
           const s = a.x < b.x ? 1 : -1;
           a.x = clamp(mid - s * 29, LEFT_EDGE, RIGHT_EDGE);
           b.x = clamp(mid + s * 29, LEFT_EDGE, RIGHT_EDGE);
-          a.motion = null;
-          b.motion = null;
+          clampMotionFeet(a);
+          clampMotionFeet(b);
         }
       }
     }
@@ -1545,6 +1947,7 @@ export class WuxiaEngine {
     for (const sl of this.slashLines) sl.life -= dt;
     this.slashLines = this.slashLines.filter((sl) => sl.life > 0);
 
+    const isSurvival = this.mode === 4 || this.mode === 5;
     if (this.practice) {
       for (const f of this.fighters) f.hp = MAX_HP;
     } else {
@@ -1552,25 +1955,84 @@ export class WuxiaEngine {
         if (rival.hp <= 0 && rival.reaction !== 'ko') {
           rival.reaction = 'ko';
           rival.reactionT = 0;
-          rival.stun = 5;
+          rival.stun = 9;
           rival.attack = -1;
           rival.specialStage = -1;
           rival.queue = '';
           rival.pendingActions = [];
           rival.vy = 135;
           rival.y = Math.max(rival.y, 1);
+          if (isSurvival) {
+            const diedSide = Math.sign(rival.x - player.x) || (rival.face < 0 ? 1 : -1);
+            this.survivalPendingSides.push(diedSide);
+            this.survivalKills += 1;
+            if (player.hp > 0) {
+              player.hp = Math.min(player.maxHp, player.hp + 16);
+            }
+            const prevLevel = this.stage;
+            const nextLevel = Math.min(10, 1 + Math.floor(this.survivalKills / 3));
+            this.stage = nextLevel;
+            if (this.mode === 4) {
+              this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
+            }
+            if (this.survivalKills >= 30) {
+              this.announce('SURVIVAL CLEARED · LEVEL 10 VICTORY!', 4.5);
+            } else if (nextLevel > prevLevel && player.hp > 0) {
+              player.hp = Math.min(player.maxHp, player.hp + 70);
+              this.survivalLevelRemaining = 60;
+              this.audio.playSfx('power', this.settings.soundEnabled, 0.35);
+              this.levelBanner =
+                nextLevel === 10 ? 'LEVEL 10 / 10 · FINAL STAGE' : `LEVEL ${nextLevel} / 10`;
+              this.levelBannerTime = 2.2;
+              this.announce(`Survival · Level ${nextLevel}/10 · 1:00`, 2.6);
+            }
+          }
         }
       }
     }
 
+    if (isSurvival) {
+      // Remove defeated enemies after they lie flat on the floor for 5 seconds
+      this.fighters = this.fighters.filter(
+        (e) => e === player || e.hp > 0 || e.reactionT <= 5.0
+      );
+
+      // Spawn replacement naked enemies on the side where one just died, never stacking 2 enemies on the same side
+      const aliveRivals = this.fighters.slice(1).filter((e) => e.hp > 0);
+      const aliveCount = aliveRivals.length;
+      const totalAccounted = this.survivalKills + aliveCount;
+      if (aliveCount < 2 && totalAccounted < 30 && player.hp > 0 && this.koTime <= 0) {
+        this.survivalSpawnTimer -= dt;
+        if (this.survivalSpawnTimer <= 0) {
+          const occupiedSides = new Set(
+            aliveRivals.map((e) => Math.sign(e.x - player.x) || (e.face < 0 ? 1 : -1))
+          );
+          let side = this.survivalPendingSides.shift() ?? this.survivalNextSide;
+          if (occupiedSides.has(side)) {
+            side = -side;
+          }
+          if (side < 0 && player.x < LEFT_EDGE + 95) side = 1;
+          else if (side > 0 && player.x > RIGHT_EDGE - 95) side = -1;
+          this.survivalNextSide = -side;
+          const styleId = (this.settings.styleChoice + this.nextSurvivalUid) % 4;
+          const fresh = this.spawnSurvivalEnemy(side, styleId);
+          this.fighters.push(fresh);
+          this.survivalSpawnTimer = 0.85;
+        }
+      } else {
+        this.survivalSpawnTimer = 0.45;
+      }
+    }
+
+    const survivalCleared = isSurvival && this.survivalKills >= 30;
     if (
       !this.practice &&
-      (player.hp <= 0 || this.fighters.slice(1).every((e) => e.hp <= 0)) &&
+      (player.hp <= 0 || survivalCleared || (!isSurvival && this.fighters.slice(1).every((e) => e.hp <= 0))) &&
       this.koTime <= 0
     ) {
       this.koTime = 2.8;
       this.audio.playSfx('ko', this.settings.soundEnabled);
-      this.announce('KNOCKOUT · Slow Motion', 4.0);
+      this.announce(survivalCleared ? 'LEVEL 10 CLEARED · VICTORY!' : 'KNOCKOUT · Slow Motion', 4.0);
       for (const f of this.fighters) {
         if (f.hp <= 0) {
           f.reaction = 'ko';
@@ -1604,6 +2066,7 @@ export class WuxiaEngine {
     f.guardLock = Math.max(0, f.guardLock - dt);
     f.guardRecoil = Math.max(0, f.guardRecoil - dt * 6.5);
     f.sweepCd = Math.max(0, f.sweepCd - dt);
+    f.smackCd = Math.max(0, f.smackCd - dt);
     f.gutBend = Math.max(0, f.gutBend - dt * (f.stun > 0 ? 0.35 : 2.6));
     f.dashCd = Math.max(0, f.dashCd - dt);
     f.land = Math.max(0, f.land - dt);
@@ -1637,6 +2100,28 @@ export class WuxiaEngine {
       }
     }
 
+    if (f.throwCapturedByUid >= 0) {
+      const captor = this.fighters.find((e) => e.uid === f.throwCapturedByUid);
+      if (!captor || captor.hp <= 0 || captor.attack !== 59 || captor.stun > 0) {
+        f.throwCapturedByUid = -1;
+        f.knockdown = f.y > 10;
+      } else {
+        f.vx = 0;
+        f.vy = 0;
+        const curPose = resolvePose(f, this.phase);
+        const waistAnchor = lerpV(curPose.hip, curPose.waist, 0.42);
+        stepSashChain(f.headband, curPose.head, -f.throwDir * 1.4, 0.35, 7.5, dt);
+        if (f.gender === 'female') {
+          stepSashChain(f.ponytail, { x: curPose.head.x - f.face * 13, y: curPose.head.y - 3 }, -f.throwDir * 1.6, 0.48, 7.0, dt);
+        }
+        stepSashChain(f.waistSash, waistAnchor, -f.throwDir * 1.2, 0.58, 7.8, dt);
+        stepSashChain(f.waistSashB, { x: waistAnchor.x - f.face * 3, y: waistAnchor.y + 2 }, -f.throwDir * 1.3, 0.65, 6.8, dt);
+        stepSashChain(f.hemLeft, { x: waistAnchor.x - 8, y: waistAnchor.y + 3 }, -f.throwDir * 0.9, 0.82, 7.2, dt);
+        stepSashChain(f.hemRight, { x: waistAnchor.x + 8, y: waistAnchor.y + 3 }, -f.throwDir * 0.9, 0.82, 7.2, dt);
+        return;
+      }
+    }
+
     if (wasStunned && f.stun <= 0 && f.specialStage >= 0) {
       f.stun = 1e-5;
       captureTransitionFrom(f, resolvePose(f, this.phase), 0.11);
@@ -1656,14 +2141,17 @@ export class WuxiaEngine {
           f.specialCharge = Math.max(0, f.specialCharge - dt);
           f.vx = 0;
         } else {
+          const isShadowMistCross = f.style === 3 && f.specialKind === 0 && f.specialStage === 2;
           const isCrossVault =
-            f.specialStage === 3 &&
             !f.specialCrossed &&
-            (f.specialKind === 2 || (f.style === 1 && f.specialKind === 0));
+            (isShadowMistCross ||
+              (f.specialStage === 3 &&
+                (f.specialKind === 2 || (f.style === 1 && f.specialKind === 0))));
           if (isCrossVault) {
             f.crossTime += dt;
-            f.vx = f.face * (f.style === 1 ? 560 : 490);
-            if ((other.x - f.x) * f.face < -78 || f.crossTime > (f.style === 1 ? 0.38 : 0.68)) {
+            f.vx = f.face * (isShadowMistCross ? 740 : f.style === 1 ? 560 : 490);
+            const crossMax = isShadowMistCross ? 0.14 : f.style === 1 ? 0.38 : 0.68;
+            if ((other.x - f.x) * f.face < (isShadowMistCross ? -66 : -78) || f.crossTime > crossMax) {
               f.specialCrossed = true;
               f.face = other.x > f.x ? 1 : -1;
               f.attackFacing = f.face;
@@ -1675,40 +2163,53 @@ export class WuxiaEngine {
             const distance = Math.abs(other.x - f.x);
             const isMountainRush = f.attack === 32 || f.attack === 33;
             const isCraneRush = f.style === 1 && f.specialKind === 0;
+            const isTigerRush = f.style === 2 && f.specialStage >= 0;
+            const isShadowRush = f.style === 3 && f.specialStage >= 0;
             const desired =
-              f.attack === 17 || f.attack === 46
-                ? 88
+              f.attack === 17 || f.attack === 46 || f.attack === 58
+                ? 86
                 : [32, 33, 34, 35].includes(f.attack)
                 ? 94
                 : f.attack === 36
                 ? 70
+                : [52, 54, 55, 57].includes(f.attack)
+                ? 82
                 : [6, 14, 15].includes(f.attack)
                 ? 54
                 : f.attack === 10
                 ? 68
-                : f.specialKind === 2 || isCraneRush
+                : f.specialKind === 2
                 ? 78
+                : isCraneRush
+                ? 88
                 : 86;
-            const maxRushSpeed = isMountainRush ? 780 : isCraneRush ? 680 : f.specialKind > 0 ? 560 : 440;
+            const maxRushSpeed = isMountainRush
+              ? 780
+              : isCraneRush || isShadowRush
+              ? 680
+              : isTigerRush
+              ? 620
+              : f.specialKind > 0
+              ? 560
+              : 440;
             f.vx =
               f.face *
               clamp(
-                (distance - desired) * (isMountainRush ? 16 : isCraneRush ? 14 : 12),
-                f.attack === 17 || f.attack === 46 ? -160 : 0,
+                (distance - desired) * (isMountainRush ? 16 : isCraneRush || isShadowRush ? 14 : 12),
+                f.attack === 17 || f.attack === 46 || f.attack === 58 ? -160 : 0,
                 maxRushSpeed
               );
-            if (f.attack >= 0 && MOVES[f.attack].limb === 'hand' && !MOVES[f.attack].isBackAttack && distance < 130) {
-              f.contactClampDist = Math.max(42, distance - 12);
-            }
           }
 
           if (
             (f.specialKind === 1 ||
               f.attack === 32 ||
               f.attack === 33 ||
-              (f.style === 1 && f.specialKind === 0 && f.specialStage >= 1)) &&
+              (f.style === 1 && f.specialKind === 0 && f.specialStage >= 1) ||
+              (f.style === 2 && (f.attack === 54 || f.attack === 55)) ||
+              (f.style === 3 && f.specialStage >= 0)) &&
             f.specialCharge <= 0 &&
-            Math.abs(f.vx) > 160 &&
+            Math.abs(f.vx) > 150 &&
             this.frameCounter % 2 === 0
           ) {
             this.trails.push({
@@ -1718,6 +2219,7 @@ export class WuxiaEngine {
               gender: f.gender,
               style: f.style,
               headbandColor: f.headbandColor,
+              naked: f.naked,
               life: 0.17,
               maxLife: 0.17,
             });
@@ -1756,6 +2258,12 @@ export class WuxiaEngine {
     } else if (f.dash > 0) {
       f.dash -= dt;
       f.vx = f.dashDir * 640 * f.stats.speed;
+      if (f.dash <= 0) {
+        f.dash = 0;
+        if (f.attack < 0) {
+          f.vx = f.dashDir * 190 * f.stats.speed;
+        }
+      }
       if (this.frameCounter % 3 === 0) {
         this.trails.push({
           pose: resolvePose(f, this.phase),
@@ -1764,6 +2272,7 @@ export class WuxiaEngine {
           gender: f.gender,
           style: f.style,
           headbandColor: f.headbandColor,
+          naked: f.naked,
           life: 0.17,
           maxLife: 0.17,
         });
@@ -1771,7 +2280,20 @@ export class WuxiaEngine {
       if (f.y <= 1 && this.frameCounter % 2 === 0) {
         this.spawnBurst(f.x - f.dashDir * 14, FLOOR_Y - 2, '#c8bfa9', 2);
       }
+    } else if (f.kickChainStage >= 0 && f.kickChainStage <= 3) {
+      const target = this.nearestEnemy(f, f.face);
+      const dist = Math.abs(target.x - f.x);
+      f.vx = f.face * clamp((dist - 78) * 8.5, -60, 260);
     } else {
+      const mpGap = this.isSurvivalEnemy(f) && this.fighters[0] ? Math.abs(this.fighters[0].x - f.x) : 0;
+      const survivalSprint =
+        this.isSurvivalEnemy(f) &&
+        f.attack < 0 &&
+        f.stun <= 0 &&
+        f.retreat <= 0 &&
+        !f.guard &&
+        dir * f.face > 0 &&
+        mpGap > 175;
       const speed =
         f.retreat > 0 || f.guard
           ? 110
@@ -1779,6 +2301,8 @@ export class WuxiaEngine {
           ? 85
           : dir * f.face < 0
           ? 145
+          : survivalSprint
+          ? 355
           : 195;
       const frontEnemy = this.nearestEnemy(f, f.face);
       const frontGap = Math.abs(frontEnemy.x - f.x);
@@ -1924,8 +2448,24 @@ export class WuxiaEngine {
         (f.specialKind === 2 || (f.style === 1 && f.specialKind === 0))
       )
     ) {
-      const visual = resolvePose(f, this.phase);
       const spec = MOVES[f.attack];
+      const clampTarget = f.specialStage >= 0 ? this.comboTarget(f) : this.nearestEnemy(f, f.face);
+      if (
+        f.attack !== 59 &&
+        clampTarget &&
+        clampTarget.hp > 0 &&
+        !spec.isBackAttack &&
+        (clampTarget.x - f.x) * f.face > 0
+      ) {
+        const targetGap = Math.abs(clampTarget.x - f.x);
+        if (targetGap < 138) {
+          const offset = f.attack === 8 ? 6 : spec.limb === 'foot' ? 14 : 20;
+          f.contactClampDist = Math.max(36, targetGap - offset);
+        } else {
+          f.contactClampDist = null;
+        }
+      }
+      const visual = resolvePose(f, this.phase);
       const tip = this.getMoveTip(visual, f.attack, spec);
 
       if (visual.extension > 0.2) {
@@ -1944,15 +2484,158 @@ export class WuxiaEngine {
       f.visualTip = tip;
       f.attackT += dt;
       const duration = spec.duration;
+
+      if (f.attack === 59) {
+        const prog = clamp(f.attackT / duration, 0, 1);
+        if (prog >= 0.08 && prog <= 0.32 && f.throwVictimUid < 0) {
+          const grabCandidate = this.fighters
+            .slice(f === this.fighters[0] ? 1 : 0)
+            .find(
+              (e) =>
+                e !== f &&
+                e.hp > 0 &&
+                e.y <= 45 &&
+                e.throwCapturedByUid < 0 &&
+                e.specialStage < 0 &&
+                e.reaction !== 'fall' &&
+                e.reaction !== 'ko' &&
+                Math.abs(e.x - f.x) < 138 &&
+                (e.x - f.x) * f.face >= -24
+            );
+          if (grabCandidate) {
+            f.throwVictimUid = grabCandidate.uid;
+            grabCandidate.throwCapturedByUid = f.uid;
+            grabCandidate.throwDir = f.face;
+            grabCandidate.throwProgress = prog;
+            grabCandidate.face = -f.face;
+            grabCandidate.attack = -1;
+            grabCandidate.specialStage = -1;
+            grabCandidate.queue = '';
+            grabCandidate.pendingActions = [];
+            grabCandidate.guard = false;
+            grabCandidate.dash = 0;
+            grabCandidate.stun = 0.95;
+            grabCandidate.vx = 0;
+            grabCandidate.vy = 0;
+            grabCandidate.y = 0;
+            grabCandidate.reaction = '';
+            grabCandidate.poseFrom = null;
+            this.spawnBurst((f.x + grabCandidate.x) * 0.5, FLOOR_Y - 84, '#f3cf80', 12);
+            this.audio.playSfx('punch', this.settings.soundEnabled, 0.75);
+          }
+        } else if (prog > 0.34 && f.throwVictimUid < 0) {
+          // Whiffed grab recovers quickly
+          f.attackT += dt * 0.9;
+        }
+
+        if (f.throwVictimUid >= 0) {
+          const b = this.fighters.find((e) => e.uid === f.throwVictimUid);
+          if (!b || b.hp <= 0) {
+            f.throwVictimUid = -1;
+          } else {
+            b.throwProgress = prog;
+            const arcT = smoothstep(0.24, 0.74, prog);
+            const theta = arcT * Math.PI;
+            b.x = clamp(f.x + f.face * Math.cos(theta) * 114, LEFT_EDGE + 16, RIGHT_EDGE - 16);
+            b.y = Math.max(0, Math.sin(theta) * 152);
+            b.vx = 0;
+            b.vy = 0;
+            b.stun = Math.max(b.stun, 0.35);
+
+            if (prog >= 0.24 && prog < 0.74 && this.frameCounter % 2 === 0) {
+              this.spawnBurst(b.x, FLOOR_Y - b.y - 54, '#e9dcc0', 2);
+            }
+
+            if (prog >= 0.74 && !f.hit) {
+              f.hit = true;
+              const dmg = Math.max(1, spec.power * f.stats.power * b.stats.defense);
+              b.hp = Math.max(0, b.hp - dmg);
+              b.flash = 0.08;
+              b.throwCapturedByUid = -1;
+              f.throwVictimUid = -1;
+              b.face = f.face;
+              b.y = 0;
+              b.vy = 0;
+              b.vx = -f.face * 145;
+              b.knockdown = false;
+              b.reaction = b.hp <= 0 ? 'ko' : 'fall';
+              b.reactionT = 0.24;
+              b.stun = b.hp <= 0 ? 5 : 1.24;
+              b.poseFrom = null;
+
+              if (f === this.fighters[0]) {
+                f.points += 55;
+                f.meter = Math.min(100, f.meter + 8);
+                this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
+                this.comboTimer = 1.25;
+                this.progress.bestCombo = Math.max(this.progress.bestCombo, this.combo);
+                this.hits += 1;
+                this.survivalFocusUid = b.uid;
+              }
+
+              // Dust eruption & double shockwaves on hard landing
+              this.spawnGroundDust(b.x, 1.95);
+              this.spawnGroundDust(b.x - f.face * 26, 1.25);
+              this.spawnBurst(b.x, FLOOR_Y - 8, '#dfd2b8', 28);
+              this.cracks.push(
+                { x: b.x, y: FLOOR_Y + 2, life: 2.4, maxLife: 2.4, scale: 2.0 },
+                { x: b.x - f.face * 22, y: FLOOR_Y + 2, life: 1.9, maxLife: 1.9, scale: 1.35 }
+              );
+              this.rings.push(
+                {
+                  x: b.x,
+                  y: FLOOR_Y - 4,
+                  life: 0.38,
+                  maxLife: 0.38,
+                  heavy: true,
+                  color: '#f4976c',
+                  angle: 0,
+                },
+                {
+                  x: b.x,
+                  y: FLOOR_Y - 4,
+                  life: 0.3,
+                  maxLife: 0.3,
+                  heavy: true,
+                  color: '#f8e6b4',
+                  angle: 0.35,
+                }
+              );
+              this.freeze = 0.065;
+              this.shake = 17.5;
+              this.audio.playSfx('heavyPunch', this.settings.soundEnabled);
+              this.audio.playSfx('ko', this.settings.soundEnabled, 0.55);
+              this.announce(f === this.fighters[0] ? 'Arm-Whip Smackdown!' : 'Rival · Smackdown!', 1.8);
+            }
+          }
+        }
+      }
+
       if (
         f.attackT >= duration ||
-        (f.specialStage < 0 && f.airComboStage < 0 && f.hit && f.queue !== '' && f.attackT > duration * 0.68)
+        (f.specialStage < 0 &&
+          f.airComboStage < 0 &&
+          f.kickChainStage < 0 &&
+          f.attack !== 59 &&
+          f.hit &&
+          f.queue !== '' &&
+          f.attackT > duration * 0.68)
       ) {
+        const wasSmackdownHit = f.attack === 59 && f.hit;
+        if (f.throwVictimUid >= 0) {
+          const leftover = this.fighters.find((e) => e.uid === f.throwVictimUid);
+          if (leftover) leftover.throwCapturedByUid = -1;
+          f.throwVictimUid = -1;
+        }
         captureTransitionFrom(f, visual, 0.12);
         f.attack = -1;
         f.contactClampDist = null;
         f.tipTrail = [];
         f.cooldown = 0.04;
+        if (wasSmackdownHit) {
+          f.face = -f.face;
+          f.motion = null;
+        }
         if (f.airComboStage >= 0) {
           f.airComboStage += 1;
           if (f.airComboStage === 1) {
@@ -1966,6 +2649,18 @@ export class WuxiaEngine {
             this.beginAttack(f, 23); // Rapid Face Kick 3 Finisher (R)
           } else {
             f.airComboStage = -1;
+            f.cooldown = 0.18;
+          }
+        } else if (f.kickChainStage >= 0) {
+          f.kickChainStage += 1;
+          if (f.kickChainStage === 1) {
+            this.beginAttack(f, 49); // 2nd Body Snap Kick (R)
+          } else if (f.kickChainStage === 2) {
+            this.beginAttack(f, 50); // Alternate Crescent Kick (L)
+          } else if (f.kickChainStage === 3) {
+            this.beginAttack(f, 51); // Spinning Face Kick Finisher (R)
+          } else {
+            f.kickChainStage = -1;
             f.cooldown = 0.18;
           }
         } else if (f.specialStage >= 0) {
@@ -2067,9 +2762,10 @@ export class WuxiaEngine {
 
   private findContact(attacker: Fighter, defender: Fighter): Contact | null {
     if (
-      (attacker.specialStage === 3 &&
-        !attacker.specialCrossed &&
+      (((attacker.specialStage === 3 &&
         (attacker.specialKind === 2 || (attacker.style === 1 && attacker.specialKind === 0))) ||
+        (attacker.specialStage === 2 && attacker.style === 3 && attacker.specialKind === 0)) &&
+        !attacker.specialCrossed) ||
       attacker.specialCharge > 0 ||
       (attacker.specialStage >= 0 && attacker.specialTarget !== defender.uid)
     ) {
@@ -2079,8 +2775,10 @@ export class WuxiaEngine {
       attacker.hp <= 0 ||
       defender.hp <= 0 ||
       attacker.attack < 0 ||
+      attacker.attack === 59 ||
       attacker.stun > 0 ||
-      defender.invulnerable > 0
+      defender.invulnerable > 0 ||
+      defender.throwCapturedByUid >= 0
     ) {
       return null;
     }
@@ -2107,7 +2805,16 @@ export class WuxiaEngine {
       attacker.attack === 41 ||
       attacker.attack === 44 ||
       attacker.attack === 45 ||
-      attacker.attack === 46;
+      attacker.attack === 46 ||
+      attacker.attack === 47 ||
+      attacker.attack === 48 ||
+      attacker.attack === 49 ||
+      attacker.attack === 50 ||
+      attacker.attack === 51 ||
+      attacker.attack === 54 ||
+      attacker.attack === 55 ||
+      attacker.attack === 57 ||
+      attacker.attack === 58;
     const minProg =
       attacker.attack === 38 || attacker.attack === 43 ? 0.3 : isRapidOrSlam ? 0.16 : 0.25;
     const maxProg = isRapidOrSlam ? 0.9 : 0.85;
@@ -2210,7 +2917,7 @@ export class WuxiaEngine {
     const block = b.guard && frontal && id !== 8;
 
     // Lock attacker reach onto target contact plane so limbs do not extend past opponent
-    a.contactClampDist = Math.max(40, Math.abs(b.x - a.x) - 12);
+    a.contactClampDist = Math.max(36, Math.abs(b.x - a.x) - (move.limb === 'foot' ? 14 : 20));
 
     if (block && b.parry > 0) {
       captureTransitionFrom(a, resolvePose(a, this.phase), 0.055);
@@ -2230,6 +2937,8 @@ export class WuxiaEngine {
       b.guardRecoil = 1.0;
       this.parries += 1;
       b.points += 50;
+      b.meter = Math.min(100, b.meter + 9);
+      b.energy = Math.min(100, b.energy + 12);
       this.freeze = 0.06;
       this.rings.push({
         x: point.x,
@@ -2256,6 +2965,9 @@ export class WuxiaEngine {
     const blockMult = guardBroken ? 0.48 : block ? (id === 37 ? 0.34 : 0.24) : 1.0;
 
     let damage = move.power * a.stats.power * b.stats.defense * blockMult;
+    if (this.isSurvivalEnemy(a) && b === this.fighters[0]) {
+      damage *= clamp(0.74 + (this.stage - 1) * 0.024, 0.74, 0.96);
+    }
     if (a.specialStage >= 0) {
       const baseSp = STYLE_SPECIAL_DAMAGE[a.style]?.[a.specialKind]?.[a.specialStage] ?? move.power;
       damage = baseSp * (0.85 + 0.15 * a.stats.special) * blockMult;
@@ -2309,11 +3021,19 @@ export class WuxiaEngine {
       this.spawnBurst(point.x, point.y, '#8ec5b4', 10);
     } else if (block) {
       b.energy = Math.max(0, b.energy - guardDrain);
+      b.meter = Math.min(100, b.meter + 3.5);
+      if (a.specialStage < 0) {
+        a.meter = Math.min(100, a.meter + 2.5);
+      }
       b.points += 10;
       b.guardRecoil = 1.0;
     } else {
       b.points += 5;
+      b.meter = Math.min(100, b.meter + 2.5);
       if (a.specialStage < 0) {
+        const isRapidHit = id === 34 || id === 35;
+        const meterGain = isRapidHit ? 1.5 : move.power >= 15 ? 6.0 : 4.5;
+        a.meter = Math.min(100, a.meter + meterGain);
         a.points +=
           id === 9 || id === 13
             ? 45
@@ -2336,6 +3056,7 @@ export class WuxiaEngine {
     }
 
     b.airComboStage = -1;
+    b.kickChainStage = -1;
     if (b.specialStage < 0) {
       b.attack = -1;
       b.contactClampDist = null;
@@ -2374,9 +3095,12 @@ export class WuxiaEngine {
       b.guard = false;
       b.retreat = 0;
       b.rest = 0;
-      if (a.specialKind === 2 || (a.style === 1 && a.specialKind === 0)) {
+      if (a.specialKind === 2 || (a.style === 1 && a.specialKind === 0) || id === 54 || id === 57) {
         b.y = Math.max(1, b.y);
-        b.vy = Math.max(b.vy, a.style === 1 && id === 11 ? 450 : a.style === 1 ? 210 : 285);
+        b.vy = Math.max(
+          b.vy,
+          a.style === 1 && id === 11 ? 450 : a.style === 1 ? 210 : id === 54 || id === 57 ? 195 : 285
+        );
         b.knockdown = false;
       }
     }
@@ -2415,7 +3139,7 @@ export class WuxiaEngine {
         b.rest <= 0 &&
         b.specialStage < 0
       ) {
-        b.retreat = 1.4 + Math.random() * 0.6;
+        b.retreat = this.isSurvivalEnemy(b) ? 0.38 : 1.4 + Math.random() * 0.6;
         b.hurtLoad = 0;
       }
     }
@@ -2429,14 +3153,14 @@ export class WuxiaEngine {
       b.stun = Math.max(b.stun, 0.34);
     }
 
-    if (!block && (id === 36 || id === 46)) {
-      // Brutal finisher slam (Mountain Back Slam / Falling Crane Heel): drive opponent into the floor
+    if (!block && (id === 36 || id === 46 || id === 58)) {
+      // Brutal finisher slam (Mountain Back Slam / Falling Crane Heel / Shadow Phantom Heel Drop)
       b.gutBend = 0;
       b.knockdown = true;
       b.finalLaunch = true;
       b.y = Math.max(46, b.y);
-      b.vy = id === 36 ? -720 : -640;
-      b.vx = hitDir * (id === 36 ? 135 : 290);
+      b.vy = id === 36 ? -720 : id === 46 ? -640 : -620;
+      b.vx = hitDir * (id === 36 ? 135 : id === 46 ? 290 : 240);
       b.reaction = 'fall';
       b.reactionT = 0;
       b.stun = 1.65;
@@ -2446,10 +3170,44 @@ export class WuxiaEngine {
         life: 0.34,
         maxLife: 0.34,
         heavy: true,
-        color: id === 46 ? '#ea7f94' : '#f4976c',
+        color: id === 46 ? '#ea7f94' : id === 58 ? '#b084ff' : '#f4976c',
         angle: 0,
       });
-      this.spawnBurst(point.x, point.y, id === 46 ? '#f2d07d' : '#f4976c', 18);
+      this.spawnBurst(
+        point.x,
+        point.y,
+        id === 46 ? '#f2d07d' : id === 58 ? '#4ad6c0' : '#f4976c',
+        18
+      );
+    } else if (!block && id === 55) {
+      // Tiger Crimson Roar Blast: double crimson/gold shockwaves & ferocious launch
+      b.gutBend = 0;
+      b.knockdown = true;
+      b.y = Math.max(1, b.y);
+      b.vy = 320;
+      b.vx = hitDir * 440;
+      b.stun = Math.max(b.stun, 0.85);
+      this.rings.push(
+        {
+          x: point.x,
+          y: point.y,
+          life: 0.36,
+          maxLife: 0.36,
+          heavy: true,
+          color: '#ff7048',
+          angle: 0.1,
+        },
+        {
+          x: point.x,
+          y: point.y,
+          life: 0.28,
+          maxLife: 0.28,
+          heavy: true,
+          color: '#f7c143',
+          angle: -0.3,
+        }
+      );
+      this.spawnBurst(point.x, point.y, '#ff7048', 22);
     } else if (!block && id === 20) {
       // Rising Ascent Kick: lifts defender cleanly into the air for the 3 rapid face kicks
       b.y = Math.max(1, b.y);
@@ -2469,6 +3227,44 @@ export class WuxiaEngine {
       b.y = Math.max(1, b.y);
       b.vy = 265;
       b.vx = hitDir * 390;
+    } else if (!block && id === 47) {
+      // Dash Torso Punch: blasts rival across the arena with massive knockback
+      a.dash = 0;
+      a.vx = hitDir * 45;
+      b.gutBend = 0;
+      b.knockdown = true;
+      b.y = Math.max(1, b.y);
+      b.vy = 295;
+      b.vx = hitDir * 470;
+      b.stun = Math.max(b.stun, 0.78);
+      this.rings.push({
+        x: point.x,
+        y: point.y,
+        life: 0.3,
+        maxLife: 0.3,
+        heavy: true,
+        color: '#f7c143',
+        angle: 0.15,
+      });
+      this.spawnBurst(point.x, point.y, '#f7c143', 14);
+    } else if (!block && id === 51) {
+      // Spinning Face Kick Finisher: sends rival flying across the stage
+      b.gutBend = 0;
+      b.knockdown = true;
+      b.y = Math.max(1, b.y);
+      b.vy = 325;
+      b.vx = hitDir * 485;
+      b.stun = Math.max(b.stun, 0.82);
+      this.rings.push({
+        x: point.x,
+        y: point.y,
+        life: 0.32,
+        maxLife: 0.32,
+        heavy: true,
+        color: '#e59ac7',
+        angle: -0.2,
+      });
+      this.spawnBurst(point.x, point.y, '#f2d07d', 16);
     } else if (!block && (id === 6 || id === 42) && a.specialStage < 0) {
       // Uppercut sends receiver flying back in a stretched curved-spine trajectory
       b.gutBend = 0;
@@ -2521,6 +3317,24 @@ export class WuxiaEngine {
       }
     }
 
+    if (a === this.fighters[0] && b !== this.fighters[0] && b.hp > 0) {
+      this.survivalFocusUid = b.uid;
+    } else if (
+      b === this.fighters[0] &&
+      a !== this.fighters[0] &&
+      a.hp > 0 &&
+      !block &&
+      (this.mode === 4 || this.mode === 5) &&
+      this.watch &&
+      Math.random() < 0.7
+    ) {
+      this.survivalFocusUid = a.uid;
+      if (b.attack < 0) {
+        const nextFace = Math.sign(a.x - b.x);
+        if (nextFace !== 0) b.face = nextFace;
+      }
+    }
+
     this.hits += 1;
     const isRapidFlurry = id === 34 || id === 35;
     this.freeze = guardBroken ? 0.095 : isRapidFlurry ? 0.008 : id === 36 ? 0.055 : move.power < 13 ? 0.025 : 0.045;
@@ -2531,10 +3345,25 @@ export class WuxiaEngine {
       guardBroken ? '#f4976c' : block ? '#88a595' : '#d6a45b',
       guardBroken ? 18 : 12
     );
-    this.audio.playSfx(
-      guardBroken ? 'guardBreak' : block ? 'block' : move.limb === 'hand' ? 'punch' : 'kick',
-      this.settings.soundEnabled
-    );
+    const sfxKey = guardBroken
+      ? 'guardBreak'
+      : block
+      ? 'block'
+      : id === 8
+      ? 'sweep'
+      : move.limb === 'hand'
+      ? move.power >= 15
+        ? 'heavyPunch'
+        : 'punch'
+      : move.power >= 15
+      ? 'heavyKick'
+      : 'kick';
+    this.audio.playSfx(sfxKey, this.settings.soundEnabled);
+    if (!block && (move.power >= 20 || b.hp <= 0)) {
+      const painKey =
+        b.gender === 'female' ? 'painFemale' : b.style === 0 ? 'painMountain' : 'painMale';
+      this.audio.playPain(painKey, this.settings.soundEnabled);
+    }
 
     if (this.settings.vibrationEnabled && a === this.fighters[0] && navigator.vibrate) {
       navigator.vibrate(guardBroken ? 45 : 22);
@@ -2626,8 +3455,32 @@ export class WuxiaEngine {
     const p = this.fighters[0];
     const enemyHp = this.fighters.slice(1).reduce((sum, e) => sum + e.hp, 0);
 
-    if (this.mode === 4 && this.campaignActive) {
-      this.roundResult = enemyHp <= 0 && p.hp > 0 ? 'Victory' : 'Opponent wins';
+    const isSurvival = this.mode === 4 || this.mode === 5;
+    if (isSurvival) {
+      const cleared = this.survivalKills >= 30 && p.hp > 0;
+      this.roundResult = cleared
+        ? 'Victory · Level 10 Cleared'
+        : reason === 'timeout'
+        ? `Time Up · Lv.${this.stage}/10 (${this.survivalKills} KOs)`
+        : `Defeated · Lv.${this.stage}/10 (${this.survivalKills} KOs)`;
+      if (this.mode === 4) {
+        if (cleared) this.progress.wins += 1;
+        this.progress.xp += this.survivalKills * 8 + (cleared ? 80 : 0);
+        this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
+      }
+      this.saveState();
+      this.screen = 'RESULTS';
+      this.announce(
+        cleared ? 'Survival Cleared · All 10 Levels!' : `Survival · Level ${this.stage}/10 · ${this.survivalKills} KOs`,
+        5
+      );
+      this.emitHud();
+      return;
+    }
+
+    if (this.campaignActive) {
+      const draw = Math.abs(p.hp - enemyHp) < 0.01;
+      this.roundResult = draw ? 'Draw' : p.hp > enemyHp ? 'Victory' : 'Opponent wins';
     } else {
       const draw = Math.abs(p.hp - enemyHp) < 0.01;
       this.roundResult = draw ? 'Draw' : p.hp > enemyHp ? 'Victory' : 'Opponent wins';
@@ -2636,10 +3489,7 @@ export class WuxiaEngine {
     if (!this.watch && !this.practice && this.roundResult === 'Victory') {
       this.progress.wins += 1;
       this.progress.xp += 30 + (this.campaignActive ? 10 : 0);
-      if (this.mode === 4) {
-        this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
-      }
-      if (this.campaignActive && (this.mode === 4 || this.stage < 3)) {
+      if (this.campaignActive && this.stage < 3) {
         this.campaignNext = true;
         this.survivalHp = p.hp;
         this.carriedPoints = p.points;
@@ -2660,24 +3510,39 @@ export class WuxiaEngine {
 
   private controlRadius(name: string): number {
     const base =
-      name === 'Punch' ? 48 : ['Super1', 'Super2', 'Special'].includes(name) ? 34 : 37;
+      name === 'Punch'
+        ? 56
+        : name === 'Kick'
+        ? 50
+        : ['Super1', 'Super2', 'Special', 'SpinKick'].includes(name)
+        ? 32
+        : 35;
     return base * this.settings.controlScale;
   }
 
-  private countdownText(): string {
-    if (this.practice) return '∞';
-    const sec = Math.ceil(Math.max(0, this.roundRemaining));
+  private formatClock(seconds: number): string {
+    const sec = Math.max(0, seconds);
     const m = Math.floor(sec / 60);
     const s = String(sec % 60).padStart(2, '0');
     return `${m}:${s}`;
   }
 
+  private countdownText(): string {
+    if (this.practice) return '∞';
+    if (this.mode === 4 || this.mode === 5) {
+      return this.formatClock(Math.ceil(Math.max(0, this.survivalLevelRemaining)));
+    }
+    return this.formatClock(Math.ceil(Math.max(0, this.roundRemaining)));
+  }
+
   public emitHud(): void {
     const p = this.fighters[0];
     const rivals = this.fighters.slice(1);
-    const activeRivals = rivals.filter((r) => r.hp > 0).length;
-    const totalRivalHp = rivals.reduce((acc, r) => acc + r.hp, 0);
-    const totalRivalMaxHp = rivals.reduce((acc, r) => acc + r.maxHp, 0) || MAX_HP;
+    const aliveRivals = rivals.filter((r) => r.hp > 0);
+    const activeRivals = aliveRivals.length;
+    const totalRivalHp = aliveRivals.reduce((acc, r) => acc + r.hp, 0);
+    const totalRivalMaxHp = aliveRivals.reduce((acc, r) => acc + r.maxHp, 0) || 60;
+    const isSurvival = this.mode === 4 || this.mode === 5;
 
     this.onHudUpdate({
       screen: this.screen,
@@ -2685,7 +3550,9 @@ export class WuxiaEngine {
       practicePartner: this.practicePartner,
       stage: this.stage,
       timerText: this.countdownText(),
-      timerUrgent: !this.practice && this.roundRemaining <= 10,
+      timerUrgent:
+        !this.practice &&
+        (isSurvival ? this.survivalLevelRemaining <= 10 : this.roundRemaining <= 10),
       playerHp: p ? p.hp : MAX_HP,
       playerMaxHp: p ? p.maxHp : MAX_HP,
       playerEnergy: p ? p.energy : 100,
@@ -2697,11 +3564,12 @@ export class WuxiaEngine {
       nextMilestone: p ? this.nextMilestone(p) : 600,
       rivalHp: totalRivalHp,
       rivalMaxHp: totalRivalMaxHp,
-      rivalEnergy: rivals[0] ? rivals[0].energy : 100,
-      rivalName:
-        rivals.length > 1
-          ? `${activeRivals} Rivals`
-          : FIGHTER_STYLES[this.settings.enemyChoice]?.name ?? 'The Tiger',
+      rivalEnergy: aliveRivals[0] ? aliveRivals[0].energy : 100,
+      rivalName: isSurvival
+        ? `Lv.${this.stage}/10 · ${this.survivalKills}/30 KOs`
+        : rivals.length > 1
+        ? `${activeRivals} Rivals`
+        : FIGHTER_STYLES[this.settings.enemyChoice]?.name ?? 'The Tiger',
       activeRivals,
       combo: this.combo,
       bestCombo: this.progress.bestCombo,
@@ -2713,6 +3581,9 @@ export class WuxiaEngine {
       isTournamentWin: this.isTournamentWin,
       hits: this.hits,
       parries: this.parries,
+      survivalKills: this.survivalKills,
+      survivalTime: this.formatClock(Math.floor(this.survivalElapsed)),
+      bestSurvival: this.progress.bestSurvival,
       editingControls: this.editingControls,
     });
   }
@@ -2750,12 +3621,20 @@ export class WuxiaEngine {
     drawSmearArcs(ctx, this.smears);
     drawVfx(ctx, this.effects, this.rings, this.waves, this.blood, this.trails, this.slashLines);
 
-    // 3. Draw fighters (skip long-defeated survival rivals after 2.2s)
+    // 3. Draw fighters (defeated survival rivals remain flat on the floor for 5s, fading out over the final 0.7s)
     for (const f of this.fighters) {
-      if (this.mode === 4 && f !== this.fighters[0] && f.hp <= 0 && f.reactionT > 2.2) {
+      const isSurvivalDead =
+        (this.mode === 4 || this.mode === 5) && f !== this.fighters[0] && f.hp <= 0;
+      if (isSurvivalDead && f.reactionT > 5.0) {
         continue;
       }
+      const fadeAlpha =
+        isSurvivalDead && f.reactionT > 4.3 ? clamp(1 - (f.reactionT - 4.3) / 0.7, 0, 1) : 1.0;
+      if (fadeAlpha <= 0.01) continue;
+
       const g = resolvePose(f, this.phase);
+      ctx.save();
+      ctx.globalAlpha = fadeAlpha;
       drawContactShadow(ctx, this.assets.shadow, f, g);
 
       const auraIntensity =
@@ -2772,9 +3651,9 @@ export class WuxiaEngine {
         drawFightingAura(ctx, f, g, this.phase, auraIntensity);
       }
 
-      const bodyColor = f.flash > 0 ? '#ead4ac' : f.color;
-      drawFluidFighter(ctx, f, g, bodyColor, f.rimColor, f.sashColor, f.face, f.gender, 1.0);
+      drawFluidFighter(ctx, f, g, f.color, f.rimColor, f.sashColor, f.face, f.gender, 1.0);
       drawFighterOverlays(ctx, f, g, this.phase, this.specialFinal(f));
+      ctx.restore();
 
       // Floating mini HP bar for multi-enemy Survival waves
       if (this.fighters.length > 2 && f !== this.fighters[0] && f.hp > 0) {
@@ -2805,7 +3684,7 @@ export class WuxiaEngine {
       ctx.restore();
     }
 
-    // 5. Cinematic letterbox bars during KO or Final Super
+    // 5. Cinematic letterbox bars during KO or Final Super + Survival level banner
     const inFinalSuper = this.fighters.some((f) => this.specialFinal(f));
     if (this.koTime > 0 || inFinalSuper) {
       ctx.save();
@@ -2818,6 +3697,18 @@ export class WuxiaEngine {
         ctx.textAlign = 'center';
         ctx.fillText('K N O C K O U T', VIEWPORT_W * 0.5, 195);
       }
+      ctx.restore();
+    } else if (this.levelBannerTime > 0 && this.levelBanner) {
+      const progress = clamp(this.levelBannerTime / 2.2, 0, 1);
+      const alpha = progress > 0.85 ? (1 - progress) / 0.15 : progress < 0.2 ? progress / 0.2 : 1;
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha, 0, 1);
+      ctx.textAlign = 'center';
+      ctx.font = '700 34px "Cinzel", Georgia, serif';
+      ctx.fillStyle = 'rgba(12, 14, 18, 0.72)';
+      ctx.fillText(this.levelBanner, VIEWPORT_W * 0.5 + 2, 192);
+      ctx.fillStyle = '#f3cf80';
+      ctx.fillText(this.levelBanner, VIEWPORT_W * 0.5, 190);
       ctx.restore();
     }
 
@@ -2866,6 +3757,16 @@ export class WuxiaEngine {
     );
     ctx.fill();
 
+    // Cardinal movement directional markers on the joystick ring
+    ctx.fillStyle = 'rgba(232, 210, 166, 0.78)';
+    ctx.font = `700 ${Math.round(11 * scale)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('◀', jc.x - 60 * scale, jc.y);
+    ctx.fillText('▶', jc.x + 60 * scale, jc.y);
+    ctx.fillText('▲', jc.x, jc.y - 60 * scale);
+    ctx.fillText('▼', jc.x, jc.y + 60 * scale);
+
     const p = this.fighters[0];
     const activeVals = Array.from(this.touches.values());
 
@@ -2873,17 +3774,28 @@ export class WuxiaEngine {
       const r = this.controlRadius(name);
       const pressed = activeVals.includes(name);
       const sk = name === 'Super1' ? 1 : name === 'Super2' ? 2 : 0;
-      const metered = name === 'Special' || sk > 0;
+      const isSweepBtn = name === 'Sweep';
+      const isSmackBtn = name === 'Smackdown';
+      const metered = name === 'Special' || isSweepBtn || isSmackBtn || sk > 0;
       const charging =
         p &&
-        ((name === 'Special' && p.meter < 99.9) || (sk > 0 && !this.canSuper(p, sk)));
+        ((name === 'Special' && p.meter < 99.9) ||
+          (isSweepBtn && (p.meter < 20 || p.sweepCd > 0)) ||
+          (isSmackBtn && (p.meter < 25 || p.smackCd > 0)) ||
+          (sk > 0 && !this.canSuper(p, sk)));
       const edge =
         name === 'Special'
           ? '#dbc68d'
+          : isSweepBtn
+          ? '#d4a66a'
           : sk === 1
           ? '#75d5ff'
           : sk === 2
           ? '#ef9681'
+          : name === 'SpinKick'
+          ? '#e59ac7'
+          : name === 'Smackdown'
+          ? '#f0b36e'
           : name === 'Guard'
           ? '#8ec5b4'
           : '#dac08b';
@@ -2908,13 +3820,27 @@ export class WuxiaEngine {
         ctx.font = '700 12px "Plus Jakarta Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(name === 'Special' ? 'SPECIAL' : 'GUARD', pos.x, pos.y - (metered ? 6 : 0));
+        const label =
+          name === 'Special'
+            ? 'SPECIAL'
+            : name === 'SpinKick'
+            ? 'COMBO K'
+            : name === 'Smackdown'
+            ? 'SMACK'
+            : name === 'Guard'
+            ? 'GUARD'
+            : name.toUpperCase();
+        ctx.fillText(label, pos.x, pos.y - (metered ? 6 : 0));
       }
 
       if (metered && p) {
         const fraction =
-          sk === 0
+          name === 'Special'
             ? clamp(p.meter / 100, 0, 1)
+            : isSweepBtn
+            ? Math.min(clamp(p.meter / 20, 0, 1), clamp(1 - p.sweepCd / 4.5, 0, 1))
+            : isSmackBtn
+            ? Math.min(clamp(p.meter / 25, 0, 1), clamp(1 - p.smackCd / 3.0, 0, 1))
             : this.canSuper(p, sk)
             ? 1
             : clamp(
@@ -2939,8 +3865,20 @@ export class WuxiaEngine {
         }
 
         const sub =
-          sk === 0
+          name === 'Special'
             ? `${Math.floor(p.meter)}%`
+            : isSweepBtn
+            ? p.sweepCd > 0
+              ? `${p.sweepCd.toFixed(1)}s`
+              : p.meter < 20
+              ? `${Math.floor(p.meter)}%`
+              : '20%'
+            : isSmackBtn
+            ? p.smackCd > 0
+              ? `${p.smackCd.toFixed(1)}s`
+              : p.meter < 25
+              ? `${Math.floor(p.meter)}%`
+              : '25%'
             : charging
             ? `${Math.max(this.nextMilestone(p), sk * 600)}`
             : 'READY';

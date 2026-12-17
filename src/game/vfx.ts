@@ -351,7 +351,8 @@ export function drawVfx(
       trail.gender,
       alpha,
       trail.style,
-      trail.headbandColor
+      trail.headbandColor,
+      trail.naked
     );
   }
 

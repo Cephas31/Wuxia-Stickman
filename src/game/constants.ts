@@ -7,6 +7,7 @@ export const LEFT_EDGE = 75;
 export const RIGHT_EDGE = 2485;
 export const HOLD_SECONDS = 0.34;
 export const MAX_HP = 350;
+export const SURVIVAL_MAX_HP = 580;
 export const ROUND_SECONDS = 120;
 export const SPECIAL_REFILL_SECONDS = 60;
 export const RETREAT_MIN_GAP = 205;
@@ -18,7 +19,14 @@ export const ARENAS = [
   { id: 2, name: 'Silver Lake', image: '/art/arena2.jpg', petalColor: '#9dbdc7' },
 ] as const;
 
-export const MODE_NAMES = ['Sparring', 'Practice', 'Watch AI', 'Tournament', 'Survival'] as const;
+export const MODE_NAMES = [
+  'Sparring',
+  'Practice',
+  'Watch AI',
+  'Tournament',
+  'Survival',
+  'Watch AI Survival',
+] as const;
 
 export const FIGHTER_STYLES: FighterStyle[] = [
   {
@@ -26,11 +34,11 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     name: 'The Mountain',
     title: 'Iron Root',
     gender: 'male',
-    color: '#1b262e',
-    rimColor: '#6d96ab',
-    sashColor: '#d99b26',
-    headbandColor: '#c44d2d',
-    auraColor: '#e5b75a',
+    color: '#1e4a84',
+    rimColor: '#7ab6ed',
+    sashColor: '#e5b74a',
+    headbandColor: '#c94c31',
+    auraColor: '#69b3ff',
     heightScale: 1.13,
     torsoScale: 1.38,
     limbScale: 1.36,
@@ -46,7 +54,7 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     name: 'The Crane',
     title: 'Garnet Swallow · Sky Gale',
     gender: 'female',
-    color: '#7d182d',
+    color: '#8a182e',
     rimColor: '#ea7f94',
     sashColor: '#f2d07d',
     headbandColor: '#f7ead2',
@@ -58,7 +66,7 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.14,
     defense: 1.0,
     special: 1.04,
-    description: 'Agile Wuxia heroine in a split garnet cheongsam with acrobatic kicks and her Double-Air Switch.',
+    description: 'Agile Wuxia heroine in a split red cheongsam with acrobatic kicks and her Double-Air Switch.',
     specialNames: ['Double-Air Switch', 'Sky-Rider Blitz', 'Nine-Heavens Tempest'],
   },
   {
@@ -66,11 +74,11 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     name: 'The Tiger',
     title: 'Crimson Fang',
     gender: 'male',
-    color: '#8c2317',
-    rimColor: '#eb8263',
-    sashColor: '#f05a28',
-    headbandColor: '#f7c143',
-    auraColor: '#ff7048',
+    color: '#d96b1f',
+    rimColor: '#ffb067',
+    sashColor: '#f2c14e',
+    headbandColor: '#8f1f14',
+    auraColor: '#ff7a38',
     heightScale: 1.03,
     torsoScale: 1.1,
     limbScale: 1.1,
@@ -78,7 +86,7 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.03,
     defense: 1.06,
     special: 1.06,
-    description: 'Relentless pressure combos and ferocious close-range palm blasts.',
+    description: 'Relentless pressure combos and ferocious close-range palm blasts in tiger-striped silk.',
     specialNames: ['Crimson Flurry', 'Tiger Pounce', 'Raging Fang Rush'],
   },
   {
@@ -86,11 +94,11 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     name: 'The Shadow',
     title: 'Mist Blade',
     gender: 'male',
-    color: '#281e36',
-    rimColor: '#a684d4',
-    sashColor: '#4ad6c0',
-    headbandColor: '#9f74e8',
-    auraColor: '#b084ff',
+    color: '#b37718',
+    rimColor: '#f0c05a',
+    sashColor: '#2c9487',
+    headbandColor: '#4a2511',
+    auraColor: '#f0b84b',
     heightScale: 0.9,
     torsoScale: 0.86,
     limbScale: 0.83,
@@ -98,7 +106,7 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.2,
     defense: 1.02,
     special: 0.95,
-    description: 'Lean, razor-fast shinobi with back kicks, flash cross-ups, and Eclipse Execution.',
+    description: 'Lean, razor-fast shinobi in burnt-ochre robes with flash cross-ups and Eclipse Execution.',
     specialNames: ['Mist Strike', 'Shadow Cross-Up', 'Eclipse Execution'],
   },
 ];
@@ -106,7 +114,7 @@ export const FIGHTER_STYLES: FighterStyle[] = [
 export const MOVES: MoveSpec[] = [
   { id: 0, name: 'Jab', limb: 'hand', duration: 0.2, power: 6, cost: 3, reaction: 'head', push: 110 },
   { id: 1, name: 'Cross', limb: 'hand', duration: 0.23, power: 9, cost: 5, reaction: 'stagger', push: 155, rear: true },
-  { id: 2, name: 'Hook', limb: 'hand', duration: 0.26, power: 11, cost: 6, reaction: 'twist', push: 145 },
+  { id: 2, name: 'Hook', limb: 'hand', duration: 0.26, power: 11, cost: 6, reaction: 'twist', push: 145, rear: true },
   { id: 3, name: 'Front Kick', limb: 'foot', duration: 0.28, power: 12, cost: 8, reaction: 'body', push: 185 },
   { id: 4, name: 'Roundhouse', limb: 'foot', duration: 0.31, power: 14, cost: 10, reaction: 'twist', push: 215, rear: true },
   { id: 5, name: 'Side Kick', limb: 'foot', duration: 0.32, power: 15, cost: 11, reaction: 'stagger', push: 235 },
@@ -138,8 +146,8 @@ export const MOVES: MoveSpec[] = [
   { id: 31, name: 'Eclipse Snap Kick', limb: 'foot', duration: 0.24, power: 11, cost: 7, reaction: 'head', push: 155 },
   { id: 32, name: 'Dash Belly Punch', limb: 'hand', duration: 0.25, power: 12, cost: 0, reaction: 'body', push: 85 },
   { id: 33, name: 'Crushing Rush Punch', limb: 'hand', duration: 0.27, power: 16, cost: 0, reaction: 'body', push: 95, rear: true },
-  { id: 34, name: 'Rapid Punch L', limb: 'hand', duration: 0.092, power: 4, cost: 0, reaction: 'body', push: 22 },
-  { id: 35, name: 'Rapid Punch R', limb: 'hand', duration: 0.092, power: 4, cost: 0, reaction: 'body', push: 22, rear: true },
+  { id: 34, name: 'Rapid Punch L', limb: 'hand', duration: 0.125, power: 4, cost: 0, reaction: 'body', push: 22 },
+  { id: 35, name: 'Rapid Punch R', limb: 'hand', duration: 0.125, power: 4, cost: 0, reaction: 'body', push: 22, rear: true },
   { id: 36, name: 'Mountain Back Slam', limb: 'hand', duration: 0.48, power: 38, cost: 0, reaction: 'fall', push: 150 },
   { id: 37, name: 'Sweeping Shin Whip', limb: 'foot', duration: 0.23, power: 9, cost: 5, reaction: 'stagger', push: 115, rear: true },
   { id: 38, name: 'Knee-to-Face Kick', limb: 'foot', duration: 0.33, power: 16, cost: 10, reaction: 'launch', push: 260 },
@@ -151,14 +159,27 @@ export const MOVES: MoveSpec[] = [
   { id: 44, name: 'Sky Spring Kick', limb: 'foot', duration: 0.22, power: 16, cost: 0, reaction: 'body', push: 60 },
   { id: 45, name: 'Reverse Swallow Kick', limb: 'foot', duration: 0.24, power: 22, cost: 0, reaction: 'head', push: 65, rear: true },
   { id: 46, name: 'Falling Crane Heel', limb: 'foot', duration: 0.34, power: 40, cost: 0, reaction: 'fall', push: 280 },
+  { id: 47, name: 'Dash Torso Punch', limb: 'hand', duration: 0.28, power: 15, cost: 0, reaction: 'launch', push: 460 },
+  { id: 48, name: 'Body Snap Kick L', limb: 'foot', duration: 0.19, power: 7, cost: 4, reaction: 'body', push: 45 },
+  { id: 49, name: 'Body Snap Kick R', limb: 'foot', duration: 0.19, power: 8, cost: 4, reaction: 'body', push: 50, rear: true },
+  { id: 50, name: 'Alternate Crescent Kick', limb: 'foot', duration: 0.21, power: 9, cost: 4, reaction: 'twist', push: 60 },
+  { id: 51, name: 'Spinning Face Kick', limb: 'foot', duration: 0.34, power: 18, cost: 8, reaction: 'launch', push: 480, rear: true },
+  { id: 52, name: 'Tiger Rend Slash', limb: 'hand', duration: 0.24, power: 13, cost: 6, reaction: 'body', push: 130 },
+  { id: 53, name: 'Crimson Whip Kick', limb: 'foot', duration: 0.28, power: 14, cost: 8, reaction: 'twist', push: 195 },
+  { id: 54, name: 'Tiger Pounce Fang', limb: 'hand', duration: 0.32, power: 18, cost: 0, reaction: 'body', push: 95 },
+  { id: 55, name: 'Crimson Roar Blast', limb: 'hand', duration: 0.38, power: 34, cost: 0, reaction: 'launch', push: 520 },
+  { id: 56, name: 'Shadow Gale Kick', limb: 'foot', duration: 0.24, power: 13, cost: 7, reaction: 'head', push: 145, rear: true },
+  { id: 57, name: 'Mist Flash Slash', limb: 'hand', duration: 0.23, power: 16, cost: 6, reaction: 'twist', push: 120 },
+  { id: 58, name: 'Phantom Heel Drop', limb: 'foot', duration: 0.36, power: 36, cost: 0, reaction: 'fall', push: 240 },
+  { id: 59, name: 'Arm-Whip Smackdown', limb: 'hand', duration: 0.72, power: 46, cost: 18, reaction: 'fall', push: 240 },
 ];
 
-// Per-style alternating basic combo chains
+// Per-style alternating basic combo chains (strictly Lead A -> Rear B -> Lead A -> Rear B)
 export const STYLE_BASIC_COMBOS: Record<number, { punch: number[]; kick: number[] }> = {
-  0: { punch: [24, 25, 14, 19], kick: [3, 4, 5, 19] },         // Mountain: Shoulder Barge -> Iron Haymaker -> Elbow -> Face Kick
-  1: { punch: [39, 40, 41, 42], kick: [27, 37, 43, 19, 38] },  // Crane: Jade Swan -> Lotus Palm -> Silk Palm -> Uppercut / Swallow Crescent -> Shin Whip -> Split Axe -> Face Kick -> Knee-to-Face
-  2: { punch: [28, 29, 2, 19], kick: [3, 4, 5, 19] },          // Tiger: Tiger Claw -> Fang Hook -> Hook -> Face Kick
-  3: { punch: [30, 1, 14, 19], kick: [31, 4, 5, 19] },         // Shadow: Mist Thrust -> Cross -> Elbow -> Face Kick / Eclipse Snap
+  0: { punch: [24, 25, 14, 2], kick: [3, 4, 5, 19] },          // Mountain: Shoulder Barge (L) -> Iron Haymaker (R) -> Elbow (L) -> Hook (R)
+  1: { punch: [39, 40, 41, 42], kick: [27, 37, 43, 19, 38] },  // Crane: Jade Swan (L) -> Lotus Palm (R) -> Silk Palm (L) -> Uppercut (R)
+  2: { punch: [28, 29, 52, 2], kick: [3, 53, 5, 19] },         // Tiger: Tiger Claw (L) -> Fang Hook (R) -> Tiger Rend (L) -> Hook (R)
+  3: { punch: [30, 1, 57, 2], kick: [31, 56, 5, 19] },         // Shadow: Mist Thrust (L) -> Cross (R) -> Mist Flash (L) -> Hook (R)
 };
 
 // Per-style sequences: [Special, Super1, Super2]
@@ -175,14 +196,14 @@ export const STYLE_SPECIAL_SEQUENCES: Record<number, [number[], number[], number
     [6, 9, 12, 4, 13],       // Crane Super2: Nine-Heavens Tempest
   ],
   2: [
-    [28, 29, 34, 35, 34, 35, 6, 15], // Tiger Special: Crimson Flurry (claw rush + uppercut + twin palm blast)
-    [0, 1, 14, 2, 11],               // Tiger Super1: Tiger Pounce
-    [10, 1, 2, 6, 15],               // Tiger Super2: Raging Fang Rush
+    [28, 52, 34, 35, 34, 35, 54, 55], // Tiger Special: Crimson Flurry (claw -> rend slash -> rapid chest barrage -> pounce fang -> crimson roar blast)
+    [0, 52, 14, 2, 11],               // Tiger Super1: Tiger Pounce
+    [10, 52, 2, 54, 55],              // Tiger Super2: Raging Fang Rush
   ],
   3: [
-    [30, 8, 18, 31, 12],     // Shadow Special: Mist Strike (flash thrust -> sweep -> back kick -> crescent)
-    [0, 18, 4, 16],          // Shadow Super1: Shadow Cross-Up
-    [6, 18, 9, 16, 17],      // Shadow Super2: Eclipse Execution
+    [30, 56, 57, 18, 58],    // Shadow Special: Mist Strike (mist thrust -> gale kick -> mist flash cross-up -> back kick -> phantom heel drop)
+    [0, 57, 4, 16],          // Shadow Super1: Shadow Cross-Up
+    [6, 18, 57, 16, 58],     // Shadow Super2: Eclipse Execution
   ],
 };
 
@@ -198,27 +219,29 @@ export const STYLE_SPECIAL_DAMAGE: Record<number, [number[], number[], number[]]
     [24, 26, 30, 34, 62],
   ],
   2: [
-    [14, 16, 7, 7, 7, 7, 18, 36],
-    [18, 20, 24, 26, 44],
+    [12, 16, 6, 6, 6, 6, 22, 36],
+    [18, 22, 24, 26, 44],
     [22, 26, 30, 36, 62],
   ],
   3: [
-    [16, 18, 22, 22, 34],
+    [14, 18, 22, 22, 38],
     [22, 28, 32, 48],
-    [24, 28, 32, 38, 56],
+    [24, 28, 32, 38, 58],
   ],
 };
 
 export const DEFAULT_CONTROLS: Record<string, Vec2> = {
-  Punch: { x: 1196, y: 632 },
-  Kick: { x: 1084, y: 644 },
-  Guard: { x: 974, y: 644 },
-  Dash: { x: 1004, y: 548 },
-  Jump: { x: 1112, y: 516 },
-  Sweep: { x: 1208, y: 526 },
-  Special: { x: 1000, y: 446 },
-  Super1: { x: 1108, y: 404 },
-  Super2: { x: 1208, y: 424 },
+  Punch: { x: 1192, y: 622 },
+  Kick: { x: 1068, y: 636 },
+  Guard: { x: 960, y: 644 },
+  Smackdown: { x: 874, y: 644 },
+  Dash: { x: 984, y: 548 },
+  SpinKick: { x: 886, y: 548 },
+  Jump: { x: 1094, y: 512 },
+  Sweep: { x: 1204, y: 504 },
+  Special: { x: 992, y: 444 },
+  Super1: { x: 1096, y: 400 },
+  Super2: { x: 1202, y: 408 },
 };
 
 export const DEFAULT_JOYSTICK_CENTER: Vec2 = { x: 126, y: 578 };

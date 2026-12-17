@@ -3,7 +3,7 @@ export interface Vec2 {
   y: number;
 }
 
-export type GameModeId = 0 | 1 | 2 | 3 | 4; // Sparring, Practice, Watch AI, Tournament, Survival
+export type GameModeId = 0 | 1 | 2 | 3 | 4 | 5; // Sparring, Practice, Watch AI, Tournament, Survival, Watch AI Survival
 export type PracticePartner = 'Stationary' | 'Defending' | 'Fighting';
 export type ReactionType = '' | 'head' | 'body' | 'twist' | 'stagger' | 'launch' | 'fall' | 'ko' | 'landing';
 export type LocomotionState = 'stand' | 'rest' | 'guard' | 'forward' | 'backward' | 'retreat' | 'action';
@@ -125,6 +125,7 @@ export interface Fighter {
   pendingActions: PendingAction[];
   aerialDrive: number;
   airComboStage: number;
+  kickChainStage: number;
   comboChainTimer: number;
   indices: [number, number, number];
   stun: number;
@@ -137,6 +138,7 @@ export interface Fighter {
   guardLock: number;
   guardRecoil: number;
   sweepCd: number;
+  smackCd: number;
   gutBend: number;
   think: number;
   plan: 'approach' | 'guard' | 'retreat';
@@ -169,6 +171,8 @@ export interface Fighter {
   retreat: number;
   rest: number;
   chargeCd: number;
+  assistCd: number;
+  naked: boolean;
   attackFacing: number;
   evade: '' | 'backflip';
   evadeT: number;
@@ -185,6 +189,10 @@ export interface Fighter {
   springChestLag: number;
   springHeadWhip: number;
   squashBias: number;
+  throwVictimUid: number;
+  throwCapturedByUid: number;
+  throwProgress: number;
+  throwDir: number;
 }
 
 export interface Particle {
@@ -236,6 +244,7 @@ export interface GhostTrail {
   gender: 'male' | 'female';
   style?: number;
   headbandColor?: string;
+  naked?: boolean;
   life: number;
   maxLife: number;
 }
@@ -334,5 +343,8 @@ export interface HudSnapshot {
   isTournamentWin: boolean;
   hits: number;
   parries: number;
+  survivalKills: number;
+  survivalTime: string;
+  bestSurvival: number;
   editingControls: boolean;
 }

@@ -1,6 +1,9 @@
-type SoundKey =
+export type SoundKey =
   | 'punch'
+  | 'heavyPunch'
   | 'kick'
+  | 'heavyKick'
+  | 'sweep'
   | 'block'
   | 'parry'
   | 'landing'
@@ -12,10 +15,20 @@ type SoundKey =
   | 'clash'
   | 'guardBreak';
 
+export type PainAudioKey = 'painFemale' | 'painMountain' | 'painMale';
+
+const PAIN_AUDIO_PATHS: Record<PainAudioKey, string> = {
+  painFemale: '/audio/pain_female.mp3',
+  painMountain: '/audio/pain_mountain.mp3',
+  painMale: '/audio/pain_male.mp3',
+};
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private musicEl: HTMLAudioElement | null = null;
+  private painEls: Partial<Record<PainAudioKey, HTMLAudioElement>> = {};
+  private painReady: Partial<Record<PainAudioKey, boolean>> = {};
   private loaded = false;
 
   public unlock(): void {
@@ -37,6 +50,42 @@ export class AudioEngine {
       el.loop = true;
       el.preload = 'auto';
       this.musicEl = el;
+      this.preloadPainSlots();
+    }
+  }
+
+  private preloadPainSlots(): void {
+    (Object.keys(PAIN_AUDIO_PATHS) as PainAudioKey[]).forEach((key) => {
+      const el = new Audio(PAIN_AUDIO_PATHS[key]);
+      el.preload = 'auto';
+      el.addEventListener('canplaythrough', () => {
+        this.painReady[key] = true;
+      });
+      el.addEventListener('error', () => {
+        this.painReady[key] = false;
+      });
+      this.painEls[key] = el;
+    });
+  }
+
+  /**
+   * Plays user-supplied voice audio files from public/audio/pain_*.mp3 when available.
+   * Produces zero sound if the custom audio files have not been added yet.
+   */
+  public playPain(key: PainAudioKey, enabled: boolean, volume = 0.65): void {
+    if (!enabled) return;
+    this.unlock();
+    if (!this.painReady[key]) return;
+    const base = this.painEls[key];
+    if (!base) return;
+    try {
+      const clip = base.cloneNode(true) as HTMLAudioElement;
+      clip.volume = Math.max(0, Math.min(1, volume));
+      void clip.play().catch(() => {
+        // Ignore playback interruption
+      });
+    } catch {
+      // Ignore audio slot error
     }
   }
 
@@ -51,8 +100,8 @@ export class AudioEngine {
   }
 
   /**
-   * Layered realistic martial arts foley synthesis:
-   * punch/kick combine sub-bass chest thud + snappy midrange flesh/leather transient + air crack.
+   * Layered realistic martial arts foley synthesis with organic per-hit pitch variation:
+   * light & heavy punches/kicks/sweeps combine sub-bass chest thud + snappy midrange transient + air crack.
    */
   public playSfx(key: SoundKey, enabled: boolean, volume = 0.55): void {
     if (!enabled) return;
@@ -65,22 +114,42 @@ export class AudioEngine {
     master.gain.value = volume;
     master.connect(ctx.destination);
 
+    // Subtle organic variation so rapid combos feel dynamic rather than robotic
+    const v = 0.9 + Math.random() * 0.22;
+
     switch (key) {
       case 'punch': {
-        this.toneDrop(ctx, master, now, 138, 46, 0.11, 0.9, 'sine');
-        this.noiseBurst(ctx, master, now, 0.055, 1300, 'bandpass', 1.4, 0.65);
-        this.toneDrop(ctx, master, now, 280, 95, 0.045, 0.35, 'triangle');
+        this.toneDrop(ctx, master, now, 138 * v, 46 * v, 0.11, 0.9, 'sine');
+        this.noiseBurst(ctx, master, now, 0.055, 1300 * v, 'bandpass', 1.4, 0.65);
+        this.toneDrop(ctx, master, now, 280 * v, 95 * v, 0.045, 0.35, 'triangle');
+        break;
+      }
+      case 'heavyPunch': {
+        this.toneDrop(ctx, master, now, 118 * v, 34 * v, 0.18, 1.12, 'sine');
+        this.noiseBurst(ctx, master, now, 0.085, 1080 * v, 'bandpass', 1.15, 0.85);
+        this.toneDrop(ctx, master, now, 240 * v, 72 * v, 0.08, 0.52, 'triangle');
         break;
       }
       case 'kick': {
-        this.toneDrop(ctx, master, now, 112, 36, 0.16, 1.05, 'sine');
-        this.noiseBurst(ctx, master, now, 0.085, 920, 'bandpass', 1.1, 0.8);
-        this.toneDrop(ctx, master, now, 210, 62, 0.075, 0.45, 'triangle');
+        this.toneDrop(ctx, master, now, 112 * v, 36 * v, 0.16, 1.05, 'sine');
+        this.noiseBurst(ctx, master, now, 0.085, 920 * v, 'bandpass', 1.1, 0.8);
+        this.toneDrop(ctx, master, now, 210 * v, 62 * v, 0.075, 0.45, 'triangle');
+        break;
+      }
+      case 'heavyKick': {
+        this.toneDrop(ctx, master, now, 98 * v, 29 * v, 0.22, 1.18, 'sine');
+        this.noiseBurst(ctx, master, now, 0.11, 820 * v, 'bandpass', 1.0, 0.9);
+        this.toneDrop(ctx, master, now, 185 * v, 52 * v, 0.1, 0.55, 'triangle');
+        break;
+      }
+      case 'sweep': {
+        this.noiseBurst(ctx, master, now, 0.14, 540 * v, 'bandpass', 1.2, 0.68);
+        this.toneDrop(ctx, master, now, 96 * v, 32 * v, 0.16, 0.92, 'sine');
         break;
       }
       case 'block': {
-        this.toneDrop(ctx, master, now, 195, 85, 0.08, 0.55, 'triangle');
-        this.noiseBurst(ctx, master, now, 0.06, 1900, 'lowpass', 0.9, 0.45);
+        this.toneDrop(ctx, master, now, 195 * v, 85 * v, 0.08, 0.55, 'triangle');
+        this.noiseBurst(ctx, master, now, 0.06, 1900 * v, 'lowpass', 0.9, 0.45);
         break;
       }
       case 'parry': {
@@ -104,7 +173,7 @@ export class AudioEngine {
         break;
       }
       case 'whoosh': {
-        this.noiseBurst(ctx, master, now, 0.1, 780, 'bandpass', 2.2, 0.28);
+        this.noiseBurst(ctx, master, now, 0.1, 780 * v, 'bandpass', 2.2, 0.28);
         break;
       }
       case 'dash': {
@@ -208,6 +277,8 @@ export class AudioEngine {
       this.musicEl.src = '';
       this.musicEl = null;
     }
+    this.painEls = {};
+    this.painReady = {};
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

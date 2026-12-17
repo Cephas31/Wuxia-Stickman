@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
+import { MoveListModal } from './components/MoveListModal';
 import { SettingsModal } from './components/SettingsModal';
 import {
   ARENAS,
@@ -48,6 +49,9 @@ const INITIAL_HUD: HudSnapshot = {
   isTournamentWin: false,
   hits: 0,
   parries: 0,
+  survivalKills: 0,
+  survivalTime: '0:00',
+  bestSurvival: 0,
   editingControls: false,
 };
 
@@ -57,6 +61,7 @@ export default function App() {
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [moveListOpen, setMoveListOpen] = useState(false);
   const [settings, setSettings] = useState<GameSettings | null>(null);
   const [progress, setProgress] = useState({ xp: 0, wins: 0, bestCombo: 0, bestSurvival: 0 });
   const [mode, setMode] = useState<GameModeId>(0);
@@ -140,11 +145,13 @@ export default function App() {
 
   const startOrResume = () => {
     setSettingsOpen(false);
+    setMoveListOpen(false);
     engineRef.current?.startMatch();
   };
 
   const returnToSelection = () => {
     setSettingsOpen(false);
+    setMoveListOpen(false);
     if (engineRef.current) {
       engineRef.current.returnToMenu();
       setProgress({ ...engineRef.current.progress });
@@ -175,6 +182,10 @@ export default function App() {
             hud={hud}
             arenaChoice={settings?.arenaChoice ?? 0}
             onPause={() => engineRef.current?.pauseGame()}
+            onOpenMoveList={() => {
+              engineRef.current?.pauseGame();
+              setMoveListOpen(true);
+            }}
             onOpenSettings={() => {
               engineRef.current?.pauseGame();
               setSettingsOpen(true);
@@ -186,6 +197,7 @@ export default function App() {
         {/* Fighter Selection / Pause / Results Overlay */}
         {(hud.screen === 'MENU' || hud.screen === 'PAUSED' || hud.screen === 'RESULTS') &&
           !settingsOpen &&
+          !moveListOpen &&
           settings && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/35 p-4">
               <div className="w-full max-w-[460px] rounded-sm border border-[#b69254]/85 bg-[#151a1d]/92 p-6 text-[#f2e4c2] shadow-2xl">
@@ -203,12 +215,28 @@ export default function App() {
                 </div>
 
                 {hud.screen === 'RESULTS' && (
-                  <div className="mb-4 flex items-center justify-between rounded-sm border border-[#b69254]/25 bg-[#1c2326] px-4 py-2.5 text-xs text-[#e5d5b0]">
-                    <span className="font-mono-num">Hits Landed: {hud.hits}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">Parries: {hud.parries}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono-num">Best Combo: {progress.bestCombo}</span>
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-[#b69254]/25 bg-[#1c2326] px-4 py-2.5 text-xs text-[#e5d5b0]">
+                    {hud.mode === 4 || hud.mode === 5 ? (
+                      <>
+                        <span className="font-mono-num">Level {hud.stage}/10</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num">KOs: {hud.survivalKills}/30</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num">Time: {hud.survivalTime}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num">
+                          Best Lv.{Math.max(progress.bestSurvival, hud.bestSurvival, hud.stage)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="font-mono-num">Hits Landed: {hud.hits}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num">Parries: {hud.parries}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-num">Best Combo: {progress.bestCombo}</span>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -333,6 +361,13 @@ export default function App() {
                     <div className="flex gap-2">
                       <button
                         type="button"
+                        onClick={() => setMoveListOpen(true)}
+                        className="flex-1 rounded-sm border border-[#b69254]/45 bg-[#23292c] px-4 py-2 text-xs font-medium text-[#eedcb6] hover:bg-[#2d3539] transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        Move List
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setSettingsOpen(true)}
                         className="flex-1 rounded-sm border border-[#b69254]/45 bg-[#23292c] px-4 py-2 text-xs font-medium text-[#eedcb6] hover:bg-[#2d3539] transition-colors whitespace-nowrap cursor-pointer"
                       >
@@ -353,6 +388,14 @@ export default function App() {
               </div>
             </div>
           )}
+
+        {/* Move List Modal */}
+        {moveListOpen && settings && (
+          <MoveListModal
+            initialStyle={settings.styleChoice}
+            onClose={() => setMoveListOpen(false)}
+          />
+        )}
 
         {/* Settings Modal */}
         {settingsOpen && settings && (
