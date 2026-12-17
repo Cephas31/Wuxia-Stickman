@@ -2,6 +2,7 @@ import { ARENAS, FLOOR_Y, VIEWPORT_H, VIEWPORT_W } from './constants';
 import { clamp, drawFluidFighter, lerp, lerpV, normV, subV } from './rig';
 import {
   BloodParticle,
+  DustCloud,
   Fighter,
   GhostTrail,
   GroundCrack,
@@ -276,6 +277,24 @@ export function drawGroundCracks(ctx: CanvasRenderingContext2D, cracks: GroundCr
   }
 }
 
+export function drawDustClouds(ctx: CanvasRenderingContext2D, dust: DustCloud[]): void {
+  for (const d of dust) {
+    const t = clamp(d.life / d.maxLife, 0, 1);
+    const alpha = Math.sin(clamp(1 - t, 0, 1) * Math.PI * 0.25 + t * Math.PI * 0.75) * 0.56;
+    const grad = ctx.createRadialGradient(d.x, d.y, d.radius * 0.15, d.x, d.y, d.radius);
+    grad.addColorStop(0, d.color);
+    grad.addColorStop(0.55, `${d.color}88`);
+    grad.addColorStop(1, `${d.color}00`);
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha * t * 1.35, 0, 0.58);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(d.x, d.y, d.radius * 1.25, d.radius * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 export function drawSlashLines(ctx: CanvasRenderingContext2D, slashLines: SlashLine[]): void {
   for (const s of slashLines) {
     const t = clamp(s.life / s.maxLife, 0, 1);
@@ -330,7 +349,9 @@ export function drawVfx(
       trail.color,
       trail.face,
       trail.gender,
-      alpha
+      alpha,
+      trail.style,
+      trail.headbandColor
     );
   }
 
@@ -466,9 +487,12 @@ export function drawFighterOverlays(
 
   if (f.guard) {
     const angle = f.face > 0 ? 0 : Math.PI;
+    const critical = f.energy < 18;
+    const strained = f.energy < 35;
     ctx.save();
-    ctx.strokeStyle = '#8ec5b4';
-    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = critical ? '#e25444' : strained ? '#e8a848' : '#8ec5b4';
+    ctx.lineWidth = critical ? 3.8 + Math.sin(phase * 24) * 0.9 : strained ? 3.4 : 3.2;
+    ctx.globalAlpha = critical ? 0.78 + Math.sin(phase * 24) * 0.2 : 1;
     ctx.beginPath();
     ctx.arc(g.chest.x, g.chest.y, 40, angle - 1.18, angle + 1.18);
     ctx.stroke();

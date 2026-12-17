@@ -16,7 +16,11 @@ export interface FighterStyle {
   color: string;
   rimColor: string;
   sashColor: string;
+  headbandColor: string;
   auraColor: string;
+  heightScale: number;
+  torsoScale: number;
+  limbScale: number;
   power: number;
   speed: number;
   defense: number;
@@ -103,6 +107,7 @@ export interface Fighter {
   color: string;
   rimColor: string;
   sashColor: string;
+  headbandColor: string;
   auraColor: string;
   hp: number;
   maxHp: number;
@@ -119,6 +124,8 @@ export interface Fighter {
   queuedDirection: Vec2;
   pendingActions: PendingAction[];
   aerialDrive: number;
+  airComboStage: number;
+  comboChainTimer: number;
   indices: [number, number, number];
   stun: number;
   cooldown: number;
@@ -127,7 +134,10 @@ export interface Fighter {
   guard: boolean;
   parry: number;
   guardCd: number;
+  guardLock: number;
   guardRecoil: number;
+  sweepCd: number;
+  gutBend: number;
   think: number;
   plan: 'approach' | 'guard' | 'retreat';
   lastTip: Vec2 | null;
@@ -154,6 +164,7 @@ export interface Fighter {
   focus: number;
   meter: number;
   specialStage: number;
+  finalLaunch: boolean;
   hurtLoad: number;
   retreat: number;
   rest: number;
@@ -223,6 +234,8 @@ export interface GhostTrail {
   color: string;
   face: number;
   gender: 'male' | 'female';
+  style?: number;
+  headbandColor?: string;
   life: number;
   maxLife: number;
 }
@@ -248,6 +261,18 @@ export interface SlashLine {
   y1: number;
   x2: number;
   y2: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+export interface DustCloud {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  maxRadius: number;
   life: number;
   maxLife: number;
   color: string;

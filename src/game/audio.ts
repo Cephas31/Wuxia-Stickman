@@ -9,7 +9,8 @@ type SoundKey =
   | 'dash'
   | 'power'
   | 'ko'
-  | 'clash';
+  | 'clash'
+  | 'guardBreak';
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -83,15 +84,23 @@ export class AudioEngine {
         break;
       }
       case 'parry': {
-        this.toneDrop(ctx, master, now, 1280, 740, 0.19, 0.45, 'sine');
-        this.toneDrop(ctx, master, now, 1920, 1420, 0.14, 0.3, 'triangle');
-        this.noiseBurst(ctx, master, now, 0.04, 3400, 'highpass', 1.2, 0.3);
+        this.toneDrop(ctx, master, now, 255, 95, 0.065, 0.7, 'triangle');
+        this.toneDrop(ctx, master, now, 150, 52, 0.075, 0.65, 'sine');
+        this.noiseBurst(ctx, master, now, 0.045, 2300, 'bandpass', 1.1, 0.55);
+        this.noiseBurst(ctx, master, now + 0.024, 0.04, 1650, 'lowpass', 0.9, 0.4);
         break;
       }
       case 'clash': {
         this.toneDrop(ctx, master, now, 980, 420, 0.18, 0.5, 'sawtooth');
         this.toneDrop(ctx, master, now, 1620, 900, 0.15, 0.35, 'sine');
         this.noiseBurst(ctx, master, now, 0.07, 2600, 'bandpass', 1.5, 0.5);
+        break;
+      }
+      case 'guardBreak': {
+        this.toneDrop(ctx, master, now, 620, 140, 0.24, 0.65, 'sawtooth');
+        this.toneDrop(ctx, master, now, 1480, 520, 0.16, 0.45, 'triangle');
+        this.toneDrop(ctx, master, now, 110, 38, 0.22, 0.85, 'sine');
+        this.noiseBurst(ctx, master, now, 0.18, 2200, 'highpass', 1.2, 0.65);
         break;
       }
       case 'whoosh': {

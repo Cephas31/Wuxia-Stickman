@@ -159,7 +159,7 @@ export function GameHud({
           <span aria-hidden="true">·</span>
           <span>J / Z: Punch (Hold: Palm)</span>
           <span aria-hidden="true">·</span>
-          <span>K / X: Kick (Back+K: Back Kick · Hold: Sky-Rider)</span>
+          <span>K / X: Kick (Up+K: Air Combo · Back+K: Back Kick · Hold: Sky-Rider)</span>
           <span aria-hidden="true">·</span>
           <span>I / C: Sweep</span>
           <span aria-hidden="true">·</span>

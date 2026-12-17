@@ -158,16 +158,17 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
   let fb = constrainFoot(data.footB, data.toeB, f.y);
 
   // Contact-plane reach clamping so punches/kicks connect cleanly ON the target instead of sticking past them
-  if (f.contactClampDist !== null && extension > 0.25) {
+  if (f.contactClampDist !== null && extension > 0.08) {
     const spec = MOVES[f.attack];
-    const maxReachX = Math.max(28, f.contactClampDist);
+    const hScale = f.stats?.heightScale ?? 1;
+    const maxReachX = f.contactClampDist / hScale;
     if (spec && !spec.isBackAttack) {
       if (spec.limb === 'hand') {
-        if (data.rear) hb.x = Math.min(hb.x, maxReachX);
-        else ha.x = Math.min(ha.x, maxReachX);
+        if (data.rear) hb.x = Math.min(hb.x, Math.max(sb.x + 14, maxReachX));
+        else ha.x = Math.min(ha.x, Math.max(sa.x + 14, maxReachX));
       } else if (spec.limb === 'foot') {
-        if (data.rear) fb.x = Math.min(fb.x, maxReachX);
-        else fa.x = Math.min(fa.x, maxReachX);
+        if (data.rear) fb.x = Math.min(fb.x, Math.max(hip.x + 16, maxReachX));
+        else fa.x = Math.min(fa.x, Math.max(hip.x + 16, maxReachX));
       }
     }
   }
@@ -196,11 +197,12 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
     legB[1] = { x: legB[0].x + dir2.x * 53, y: legB[0].y + dir2.y * 53 };
   }
   if (data.tuck) {
-    // Crisp tucked trailing leg (knee angled forward/down ~75deg, shin folded back — matches screenshot 7)
+    // Tuck the non-kicking trailing leg beneath hip (supports alternating left/right airborne kicks)
     const dir1 = normV({ x: 16, y: 44 });
     const dir2 = normV({ x: -46, y: 12 });
-    legB[0] = { x: hip.x + dir1.x * 48, y: hip.y + dir1.y * 48 };
-    legB[1] = { x: legB[0].x + dir2.x * 46, y: legB[0].y + dir2.y * 46 };
+    const tucked = data.rear ? legA : legB;
+    tucked[0] = { x: hip.x + dir1.x * 48, y: hip.y + dir1.y * 48 };
+    tucked[1] = { x: tucked[0].x + dir2.x * 46, y: tucked[0].y + dir2.y * 46 };
   }
   if (data.knee) {
     const dir1 = normV({ x: 51, y: -14.4 });
@@ -368,21 +370,27 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       break;
     }
     case 8: {
-      chamber.hip = { x: -12, y: -54 };
-      chamber.lean = -6;
-      chamber.squash = 0.85;
-      chamber.footA = { x: 16, y: -17 };
-      chamber.footB = { x: -40, y: -5 };
+      chamber.hip = { x: -8, y: -54 };
+      chamber.lean = 10;
+      chamber.spineBend = 8;
+      chamber.squash = 0.92;
+      chamber.footA = { x: 16, y: -18 };
+      chamber.footB = { x: -24, y: -5 };
+      chamber.handA = { x: 24, y: -10 };
+      chamber.handB = { x: -18, y: 26 };
 
-      impact.hip = { x: -16, y: -32 };
-      impact.lean = -24;
-      impact.spineBend = 14;
-      impact.footA = { x: 82, y: -5 };
-      impact.footB = { x: -25, y: -5 };
-      impact.handA = { x: -28, y: 73 };
-      impact.handB = { x: 45, y: -5 };
-      impact.toeA = 0;
-      impact.legSideB = 1;
+      impact.hip = { x: -6, y: -36 };
+      impact.lean = -28;
+      impact.spineBend = 8;
+      impact.headTilt = 0.24;
+      impact.footA = { x: 92, y: -6 };
+      impact.footB = { x: -22, y: -5 };
+      impact.handA = { x: 24, y: -8 };
+      impact.handB = { x: -24, y: 74 };
+      impact.toeA = -0.1;
+      impact.toeB = 0;
+      impact.legSideA = -1;
+      impact.legSideB = -1;
       break;
     }
     // Flying Kick (matches screenshot 7: tucked lower rear leg beneath hip, straight horizontal kick)
@@ -572,7 +580,7 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       imp.spineBend = 20;
       return [r, c, imp];
     }
-    // NEW Move 18: Back Kick (matches screenshots 4 & 5: planted straight support leg, low forward-pitched torso, rear leg snapping straight backward!)
+    // Back Kick
     case 18: {
       const r = baseFrame({ x: 0, y: -86 }, 14, { x: 16, y: -5 }, { x: -24, y: -5 });
       const c = baseFrame(
@@ -599,6 +607,775 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       imp.legSideA = -1;
       imp.legSideB = -1;
       imp.spineBend = -6;
+      return [r, c, imp];
+    }
+    // 19: High Face Kick Finisher (rear leg snaps cleanly to opponent's head)
+    case 19: {
+      const c = baseFrame(
+        { x: -4, y: -100 },
+        -14,
+        { x: -10, y: -5 },
+        { x: 32, y: -116 },
+        { x: 24, y: -18 },
+        { x: 12, y: -10 }
+      );
+      c.spineBend = -10;
+      const imp = baseFrame(
+        { x: -2, y: -103 },
+        -34,
+        { x: -11, y: -5 },
+        { x: 96, y: -144 },
+        { x: 28, y: -22 },
+        { x: -24, y: 6 },
+        -0.05,
+        -0.36
+      );
+      imp.rear = true;
+      imp.turn = 14;
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 20: Rising Ascent Kick (body hit on ascent — lead leg snaps forward-up as fighter launches)
+    case 20: {
+      const r = baseFrame({ x: 0, y: -74 }, 10, { x: 26, y: -22 }, { x: -24, y: -20 });
+      const c = baseFrame(
+        { x: 0, y: -72 },
+        -6,
+        { x: 30, y: -76 },
+        { x: -22, y: -32 },
+        { x: 28, y: -18 },
+        { x: -16, y: 10 }
+      );
+      c.spineBend = -8;
+      const imp = baseFrame(
+        { x: 4, y: -70 },
+        -16,
+        { x: 88, y: -96 },
+        { x: -20, y: -26 },
+        { x: -22, y: 10 },
+        { x: 30, y: -22 },
+        -0.16,
+        0.45
+      );
+      imp.tuck = true;
+      imp.spineBend = 12;
+      return [r, c, imp];
+    }
+    // 21: Air Face Kick L (lead leg snap kick to face in mid-air)
+    case 21: {
+      const r = baseFrame({ x: 0, y: -68 }, -14, { x: 26, y: -74 }, { x: -20, y: -26 });
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -2, y: -66 },
+        -20,
+        { x: 36, y: -108 },
+        { x: -18, y: -26 },
+        { x: 26, y: -22 },
+        { x: -20, y: 8 }
+      );
+      c.tuck = true;
+      const imp = baseFrame(
+        { x: 2, y: -64 },
+        -28,
+        { x: 98, y: -136 },
+        { x: -20, y: -24 },
+        { x: -26, y: 8 },
+        { x: 30, y: -20 },
+        -0.28,
+        0.42
+      );
+      imp.tuck = true;
+      imp.spineBend = 12;
+      return [r, c, imp];
+    }
+    // 22: Air Face Kick R (rear leg alternating snap kick to face in mid-air)
+    case 22: {
+      const r = baseFrame({ x: 0, y: -68 }, -14, { x: -20, y: -26 }, { x: 26, y: -74 });
+      r.rear = true;
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -2, y: -66 },
+        -22,
+        { x: -18, y: -26 },
+        { x: 38, y: -110 },
+        { x: 28, y: -22 },
+        { x: -22, y: 8 }
+      );
+      c.rear = true;
+      c.tuck = true;
+      const imp = baseFrame(
+        { x: 2, y: -64 },
+        -32,
+        { x: -20, y: -24 },
+        { x: 100, y: -138 },
+        { x: 30, y: -22 },
+        { x: -28, y: 8 },
+        0.42,
+        -0.3
+      );
+      imp.rear = true;
+      imp.tuck = true;
+      imp.turn = 14;
+      imp.spineBend = 14;
+      return [r, c, imp];
+    }
+    // 23: Air Tempest Kick (3rd rapid face kick finisher before gravity drops)
+    case 23: {
+      const r = baseFrame({ x: 0, y: -68 }, -18, { x: -20, y: -26 }, { x: 30, y: -88 });
+      r.rear = true;
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -2, y: -66 },
+        -26,
+        { x: -18, y: -26 },
+        { x: 42, y: -120 },
+        { x: 28, y: -24 },
+        { x: -24, y: 10 }
+      );
+      c.rear = true;
+      c.tuck = true;
+      const imp = baseFrame(
+        { x: 4, y: -63 },
+        -40,
+        { x: -22, y: -24 },
+        { x: 106, y: -144 },
+        { x: 32, y: -24 },
+        { x: -34, y: 10 },
+        0.45,
+        -0.38
+      );
+      imp.rear = true;
+      imp.tuck = true;
+      imp.turn = 18;
+      imp.spineBend = 18;
+      return [r, c, imp];
+    }
+    // 24: Mountain - Shoulder Barge (heavy forward-driving shoulder/forearm ram)
+    case 24: {
+      const c = baseFrame(
+        { x: -12, y: -70 },
+        -10,
+        { x: 32, y: -5 },
+        { x: -46, y: -5 },
+        { x: 18, y: -10 },
+        { x: -12, y: 14 }
+      );
+      c.spineBend = -12;
+      c.squash = 0.9;
+      const imp = baseFrame(
+        { x: 16, y: -75 },
+        34,
+        { x: 42, y: -5 },
+        { x: -58, y: -5 },
+        { x: 16, y: -6 },
+        { x: -14, y: 12 },
+        0,
+        0.24
+      );
+      imp.turn = 12;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 25: Mountain - Iron Haymaker (crushing rear-arm overhand hook)
+    case 25: {
+      const c = baseFrame(
+        { x: -12, y: -78 },
+        -18,
+        { x: 34, y: -5 },
+        { x: -48, y: -5 },
+        { x: 24, y: -14 },
+        { x: -34, y: -12 }
+      );
+      c.spineBend = -16;
+      const imp = baseFrame(
+        { x: 12, y: -75 },
+        28,
+        { x: 42, y: -5 },
+        { x: -56, y: -5 },
+        { x: 14, y: 8 },
+        { x: 74, y: -14 },
+        0,
+        0.25
+      );
+      imp.rear = true;
+      imp.turn = 16;
+      imp.spineBend = 18;
+      return [ready, c, imp];
+    }
+    // 26: Crane - Crane Whip (fast high-snapping lead ridge-hand strike)
+    case 26: {
+      const c = baseFrame(
+        { x: -4, y: -85 },
+        -6,
+        { x: 28, y: -5 },
+        { x: -34, y: -5 },
+        { x: 4, y: -22 },
+        { x: -24, y: -12 }
+      );
+      c.spineBend = -6;
+      const imp = baseFrame(
+        { x: 6, y: -84 },
+        16,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 76, y: -26 },
+        { x: -28, y: -12 },
+        0,
+        0.18
+      );
+      imp.straight = true;
+      imp.turn = 6;
+      imp.spineBend = 10;
+      return [ready, c, imp];
+    }
+    // 27: Crane - Swallow Crescent (graceful sweeping high-arcing crescent kick)
+    case 27: {
+      const c = baseFrame(
+        { x: -4, y: -100 },
+        -10,
+        { x: 30, y: -110 },
+        { x: -12, y: -5 },
+        { x: 22, y: -20 },
+        { x: -20, y: -12 }
+      );
+      c.spineBend = -8;
+      const imp = baseFrame(
+        { x: -2, y: -104 },
+        -30,
+        { x: 86, y: -148 },
+        { x: -12, y: -5 },
+        { x: -30, y: -6 },
+        { x: 32, y: -22 },
+        -0.42,
+        -0.08
+      );
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 28: Tiger - Tiger Claw (lunging low predatory claw swipe)
+    case 28: {
+      const c = baseFrame(
+        { x: -10, y: -70 },
+        10,
+        { x: 34, y: -5 },
+        { x: -46, y: -5 },
+        { x: 14, y: 8 },
+        { x: 8, y: -12 }
+      );
+      c.squash = 0.9;
+      c.spineBend = -10;
+      const imp = baseFrame(
+        { x: 14, y: -69 },
+        32,
+        { x: 44, y: -5 },
+        { x: -56, y: -5 },
+        { x: 76, y: -10 },
+        { x: 20, y: -18 },
+        0,
+        0.24
+      );
+      imp.straight = true;
+      imp.turn = 8;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 29: Tiger - Fang Hook (ferocious rear-arm claw hook)
+    case 29: {
+      const c = baseFrame(
+        { x: -8, y: -72 },
+        -8,
+        { x: 34, y: -5 },
+        { x: -44, y: -5 },
+        { x: 22, y: -14 },
+        { x: -28, y: 4 }
+      );
+      c.spineBend = -12;
+      const imp = baseFrame(
+        { x: 10, y: -73 },
+        26,
+        { x: 42, y: -5 },
+        { x: -54, y: -5 },
+        { x: 16, y: 4 },
+        { x: 72, y: -8 },
+        0,
+        0.24
+      );
+      imp.rear = true;
+      imp.turn = 15;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 30: Shadow - Mist Thrust (razor-fast low-profile knifehand thrust)
+    case 30: {
+      const c = baseFrame(
+        { x: -6, y: -78 },
+        4,
+        { x: 30, y: -5 },
+        { x: -40, y: -5 },
+        { x: 10, y: -10 },
+        { x: -24, y: 12 }
+      );
+      c.spineBend = -6;
+      const imp = baseFrame(
+        { x: 12, y: -74 },
+        28,
+        { x: 40, y: -5 },
+        { x: -52, y: -5 },
+        { x: 78, y: -16 },
+        { x: -28, y: 14 },
+        0,
+        0.22
+      );
+      imp.straight = true;
+      imp.turn = 6;
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 31: Shadow - Eclipse Snap Kick (lightning-quick low-to-high snap kick)
+    case 31: {
+      const c = baseFrame(
+        { x: -2, y: -96 },
+        -8,
+        { x: 28, y: -92 },
+        { x: -10, y: -5 },
+        { x: 24, y: -16 },
+        { x: -22, y: 10 }
+      );
+      c.spineBend = -6;
+      const imp = baseFrame(
+        { x: -2, y: -100 },
+        -28,
+        { x: 96, y: -124 },
+        { x: -10, y: -5 },
+        { x: 28, y: -14 },
+        { x: -26, y: 10 },
+        -0.28,
+        -0.05
+      );
+      imp.spineBend = 12;
+      return [ready, c, imp];
+    }
+    // 32: Dash Belly Punch (swift low forward dash punch straight to opponent's stomach)
+    case 32: {
+      const c = baseFrame(
+        { x: -10, y: -66 },
+        14,
+        { x: 32, y: -5 },
+        { x: -46, y: -5 },
+        { x: 4, y: -8 },
+        { x: -14, y: 8 }
+      );
+      c.squash = 0.9;
+      c.spineBend = -10;
+      const imp = baseFrame(
+        { x: 8, y: -68 },
+        24,
+        { x: 38, y: -5 },
+        { x: -54, y: -5 },
+        { x: 56, y: 6 },
+        { x: 10, y: -14 },
+        0,
+        0.24
+      );
+      imp.straight = true;
+      imp.turn = 8;
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 33: Crushing Rush Punch (heavy rushing rear-arm drive into the doubled-over opponent)
+    case 33: {
+      const c = baseFrame(
+        { x: -8, y: -68 },
+        -6,
+        { x: 34, y: -5 },
+        { x: -46, y: -5 },
+        { x: 16, y: -12 },
+        { x: -22, y: 4 }
+      );
+      c.squash = 0.9;
+      c.spineBend = -14;
+      const imp = baseFrame(
+        { x: 8, y: -67 },
+        26,
+        { x: 38, y: -5 },
+        { x: -54, y: -5 },
+        { x: 12, y: -16 },
+        { x: 58, y: 4 },
+        0,
+        0.26
+      );
+      imp.rear = true;
+      imp.straight = true;
+      imp.turn = 14;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 34: Rapid Punch L (high-speed alternating left body/rib punch)
+    case 34: {
+      const r = baseFrame(
+        { x: 4, y: -74 },
+        18,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 18, y: -10 },
+        { x: 38, y: -2 }
+      );
+      const c = baseFrame(
+        { x: 5, y: -74 },
+        18,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 8, y: -12 },
+        { x: 26, y: -6 }
+      );
+      c.spineBend = 8;
+      const imp = baseFrame(
+        { x: 6, y: -73 },
+        20,
+        { x: 38, y: -5 },
+        { x: -50, y: -5 },
+        { x: 54, y: 0 },
+        { x: 10, y: -12 },
+        0,
+        0.22
+      );
+      imp.straight = true;
+      imp.turn = 8;
+      imp.spineBend = 14;
+      return [r, c, imp];
+    }
+    // 35: Rapid Punch R (high-speed alternating right body/rib punch)
+    case 35: {
+      const r = baseFrame(
+        { x: 4, y: -74 },
+        18,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 38, y: -2 },
+        { x: 16, y: -10 }
+      );
+      const c = baseFrame(
+        { x: 5, y: -74 },
+        18,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 26, y: -6 },
+        { x: 6, y: -10 }
+      );
+      c.spineBend = 8;
+      const imp = baseFrame(
+        { x: 6, y: -73 },
+        22,
+        { x: 38, y: -5 },
+        { x: -50, y: -5 },
+        { x: 10, y: -12 },
+        { x: 54, y: 2 },
+        0,
+        0.22
+      );
+      imp.rear = true;
+      imp.straight = true;
+      imp.turn = 12;
+      imp.spineBend = 14;
+      return [r, c, imp];
+    }
+    // 36: Mountain Back Slam (grapple hoist + brutal downward slam onto opponent's back)
+    case 36: {
+      const r = baseFrame(
+        { x: 6, y: -70 },
+        24,
+        { x: 38, y: -5 },
+        { x: -46, y: -5 },
+        { x: 54, y: -4 },
+        { x: 48, y: 4 }
+      );
+      const c = baseFrame(
+        { x: -4, y: -88 },
+        -22,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 36, y: -52 },
+        { x: 26, y: -46 }
+      );
+      c.spineBend = -14;
+      const imp = baseFrame(
+        { x: 14, y: -52 },
+        48,
+        { x: 46, y: -5 },
+        { x: -56, y: -5 },
+        { x: 66, y: 36 },
+        { x: 54, y: 40 },
+        0,
+        0.25
+      );
+      imp.squash = 0.88;
+      imp.spineBend = 24;
+      return [r, c, imp];
+    }
+    // 37: Crane - Low Kick (crisp alternating rear low shin kick)
+    case 37: {
+      const c = baseFrame(
+        { x: -2, y: -88 },
+        -6,
+        { x: 10, y: -5 },
+        { x: -20, y: -34 },
+        { x: 24, y: -18 },
+        { x: -16, y: -8 }
+      );
+      c.spineBend = -4;
+      const imp = baseFrame(
+        { x: 4, y: -86 },
+        -16,
+        { x: 12, y: -5 },
+        { x: 86, y: -36 },
+        { x: 26, y: -18 },
+        { x: -20, y: -4 },
+        0,
+        0.15
+      );
+      imp.rear = true;
+      imp.turn = 14;
+      imp.spineBend = 8;
+      return [ready, c, imp];
+    }
+    // 38: Crane - Knee-to-Face Kick (drives high knee first, then snaps foot straight to opponent's face)
+    case 38: {
+      const c = baseFrame(
+        { x: 2, y: -96 },
+        6,
+        { x: 22, y: -64 },
+        { x: -10, y: -5 },
+        { x: 20, y: -18 },
+        { x: -16, y: -6 }
+      );
+      c.spineBend = 4;
+      const imp = baseFrame(
+        { x: -2, y: -103 },
+        -34,
+        { x: 96, y: -148 },
+        { x: -11, y: -5 },
+        { x: -22, y: 6 },
+        { x: 28, y: -22 },
+        -0.36,
+        -0.05
+      );
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 39: Crane - Face Strike (fast high lead punch aimed straight at the face)
+    case 39: {
+      const c = baseFrame(
+        { x: -4, y: -85 },
+        -4,
+        { x: 28, y: -5 },
+        { x: -34, y: -5 },
+        { x: 6, y: -24 },
+        { x: -18, y: -12 }
+      );
+      const imp = baseFrame(
+        { x: 8, y: -83 },
+        16,
+        { x: 36, y: -5 },
+        { x: -48, y: -5 },
+        { x: 78, y: -32 },
+        { x: -22, y: -14 },
+        0,
+        0.18
+      );
+      imp.straight = true;
+      imp.turn = 6;
+      imp.spineBend = 10;
+      return [ready, c, imp];
+    }
+    // 40: Crane - Belly Jab (fast rear punch straight to opponent's stomach)
+    case 40: {
+      const c = baseFrame(
+        { x: -6, y: -76 },
+        6,
+        { x: 30, y: -5 },
+        { x: -42, y: -5 },
+        { x: 18, y: -18 },
+        { x: -14, y: 4 }
+      );
+      const imp = baseFrame(
+        { x: 10, y: -74 },
+        26,
+        { x: 40, y: -5 },
+        { x: -52, y: -5 },
+        { x: 14, y: -18 },
+        { x: 80, y: 8 },
+        0,
+        0.22
+      );
+      imp.rear = true;
+      imp.straight = true;
+      imp.turn = 12;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 41: Crane - Belly Palm (fast lead strike back into the stomach)
+    case 41: {
+      const c = baseFrame(
+        { x: -4, y: -74 },
+        8,
+        { x: 32, y: -5 },
+        { x: -44, y: -5 },
+        { x: -10, y: 6 },
+        { x: 20, y: -16 }
+      );
+      const imp = baseFrame(
+        { x: 12, y: -72 },
+        28,
+        { x: 40, y: -5 },
+        { x: -54, y: -5 },
+        { x: 80, y: 10 },
+        { x: 12, y: -16 },
+        0,
+        0.22
+      );
+      imp.straight = true;
+      imp.turn = 6;
+      imp.spineBend = 16;
+      return [ready, c, imp];
+    }
+    // 42: Crane - Rising Uppercut (launches receiver skyward and back)
+    case 42: {
+      const c = baseFrame(
+        { x: -6, y: -58 },
+        26,
+        { x: 34, y: -5 },
+        { x: -44, y: -5 },
+        { x: 24, y: -14 },
+        { x: 14, y: 32 }
+      );
+      c.squash = 0.87;
+      c.spineBend = -14;
+      const imp = baseFrame(
+        { x: 10, y: -96 },
+        -10,
+        { x: 36, y: -5 },
+        { x: -34, y: -5 },
+        { x: -16, y: 2 },
+        { x: 64, y: -46 },
+        0,
+        0.22
+      );
+      imp.rear = true;
+      imp.turn = 14;
+      imp.squash = 1.07;
+      imp.spineBend = 18;
+      imp.headTilt = -0.2;
+      return [ready, c, imp];
+    }
+    // 43: Crane - High Split Axe Kick (180-degree overhead vertical split snapping down onto rival)
+    case 43: {
+      const c = baseFrame(
+        { x: -4, y: -102 },
+        -24,
+        { x: 24, y: -186 },
+        { x: -10, y: -5 },
+        { x: -34, y: -18 },
+        { x: 30, y: -22 },
+        -0.55,
+        -0.06
+      );
+      c.spineBend = -6;
+      const imp = baseFrame(
+        { x: 2, y: -98 },
+        8,
+        { x: 92, y: -84 },
+        { x: -14, y: -5 },
+        { x: -38, y: -14 },
+        { x: 32, y: -24 },
+        0.36,
+        -0.04
+      );
+      imp.spineBend = 14;
+      return [ready, c, imp];
+    }
+    // 44: Crane - Sky Spring Kick (airborne chest springboard kick pushing upward into vault)
+    case 44: {
+      const r = baseFrame({ x: 0, y: -76 }, -10, { x: 28, y: -46 }, { x: -24, y: -26 });
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -4, y: -72 },
+        -18,
+        { x: 34, y: -82 },
+        { x: -22, y: -28 },
+        { x: -28, y: -18 },
+        { x: 28, y: -18 }
+      );
+      c.tuck = true;
+      const imp = baseFrame(
+        { x: 2, y: -70 },
+        -26,
+        { x: 92, y: -84 },
+        { x: -20, y: -24 },
+        { x: -42, y: -14 },
+        { x: 34, y: -24 },
+        -0.15,
+        0.44
+      );
+      imp.tuck = true;
+      imp.spineBend = 14;
+      return [r, c, imp];
+    }
+    // 45: Crane - Reverse Swallow Kick (high mid-air rear-leg cross-over crescent after vaulting over rival)
+    case 45: {
+      const r = baseFrame({ x: 0, y: -70 }, -16, { x: -22, y: -24 }, { x: 26, y: -74 });
+      r.rear = true;
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -2, y: -68 },
+        -24,
+        { x: -20, y: -24 },
+        { x: 36, y: -108 },
+        { x: 28, y: -24 },
+        { x: -34, y: -12 }
+      );
+      c.rear = true;
+      c.tuck = true;
+      const imp = baseFrame(
+        { x: 2, y: -66 },
+        -38,
+        { x: -22, y: -24 },
+        { x: 102, y: -124 },
+        { x: 32, y: -26 },
+        { x: -44, y: -6 },
+        0.44,
+        -0.32
+      );
+      imp.rear = true;
+      imp.tuck = true;
+      imp.turn = 16;
+      imp.spineBend = 16;
+      return [r, c, imp];
+    }
+    // 46: Crane - Falling Crane Heel (diving aerial heel slam crashing rival into the floor)
+    case 46: {
+      const r = baseFrame({ x: 0, y: -74 }, -8, { x: 24, y: -60 }, { x: -24, y: -38 });
+      r.tuck = true;
+      const c = baseFrame(
+        { x: -2, y: -72 },
+        -24,
+        { x: 34, y: -158 },
+        { x: -30, y: -40 },
+        { x: -40, y: -16 },
+        { x: 32, y: -22 }
+      );
+      c.spineBend = -14;
+      const imp = baseFrame(
+        { x: 10, y: -66 },
+        44,
+        { x: 76, y: 8 },
+        { x: -34, y: -44 },
+        { x: -46, y: -18 },
+        { x: 26, y: -24 },
+        0.72,
+        0.32
+      );
+      imp.tuck = true;
+      imp.spineBend = 22;
       return [r, c, imp];
     }
   }
@@ -739,23 +1516,46 @@ export function advanceMotion(
 function readyPose(f: Fighter, phase: number): Pose {
   const bob = Math.sin(phase * 2.5) * 1.1;
   const breathe = Math.sin(phase * 2.5 - 0.5) * 1.4;
-  // Style-distinct combat stance height & width
-  const stanceHipY = f.style === 0 ? -74 : f.style === 1 ? -79 : f.style === 2 ? -72 : -76;
-  const stanceWidth = f.style === 0 ? 44 : f.style === 1 ? 36 : f.style === 2 ? 42 : 40;
+  // Style-distinct combat stance height, width, torso lean & signature guard arms
+  const stanceHipY = f.style === 0 ? -70 : f.style === 1 ? -82 : f.style === 2 ? -67 : -74;
+  const stanceWidth = f.style === 0 ? 48 : f.style === 1 ? 33 : f.style === 2 ? 45 : 37;
+  const stanceLean = f.style === 0 ? 0.06 : f.style === 1 ? -0.05 : f.style === 2 ? 0.22 : -0.1;
+  const stanceBend = f.style === 0 ? 4 : f.style === 1 ? 3 : f.style === 2 ? 10 : 2;
   const recoilShift = f.guardRecoil * -14;
 
   const hipLocal: Vec2 = { x: recoilShift * 0.4, y: stanceHipY + bob };
   const { waist, chest, neck, head } = buildSpine(
     hipLocal,
-    0.11 - f.guardRecoil * 0.25,
-    5 + breathe * 0.5,
+    stanceLean - f.guardRecoil * 0.25,
+    stanceBend + breathe * 0.5,
     1.0,
-    0.05
+    f.style === 2 ? 0.08 : 0.04
   );
   const sa: Vec2 = { x: chest.x + 10, y: chest.y };
   const sb: Vec2 = { x: chest.x - 10, y: chest.y };
-  const aa = solveLimbIK(sa, { x: chest.x + 56, y: chest.y + 4 + breathe }, 39, 1);
-  const ab = solveLimbIK(sb, { x: chest.x - 22, y: chest.y - 12 - breathe }, 39, -1);
+
+  let targetHandA: Vec2;
+  let targetHandB: Vec2;
+  if (f.style === 0) {
+    // Mountain: heavy braced iron guard at chest, rear fist chambered at ribs
+    targetHandA = { x: chest.x + 42, y: chest.y - 4 + breathe };
+    targetHandB = { x: chest.x + 12, y: chest.y + 18 - breathe };
+  } else if (f.style === 1) {
+    // Crane: sweeping high crane-wing guard & poised rear wing hand
+    targetHandA = { x: chest.x + 44, y: chest.y - 26 + breathe };
+    targetHandB = { x: chest.x - 32, y: chest.y - 16 - breathe };
+  } else if (f.style === 2) {
+    // Tiger: forward coiled twin tiger claws
+    targetHandA = { x: chest.x + 54, y: chest.y + 10 + breathe };
+    targetHandB = { x: chest.x + 20, y: chest.y - 10 - breathe };
+  } else {
+    // Shadow: tight high shinobi cross-guard & rear blade hand tucked behind hip
+    targetHandA = { x: chest.x + 36, y: chest.y - 14 + breathe };
+    targetHandB = { x: chest.x - 28, y: chest.y + 16 - breathe };
+  }
+
+  const aa = solveLimbIK(sa, targetHandA, 39, 1);
+  const ab = solveLimbIK(sb, targetHandB, 39, f.style === 2 ? 1 : -1);
   const la = solveLimbIK(hipLocal, { x: stanceWidth, y: -5 }, 53, -1);
   const lb = solveLimbIK(hipLocal, { x: -stanceWidth - 6, y: -5 }, 53, -1);
 
@@ -779,9 +1579,9 @@ function readyPose(f: Fighter, phase: number): Pose {
     toeA: 0,
     toeB: 0,
     extension: 0,
-    headTilt: 0.05,
+    headTilt: f.style === 2 ? 0.08 : 0.04,
     squash: 1,
-    spineBend: 5,
+    spineBend: stanceBend,
   };
 }
 
@@ -853,8 +1653,19 @@ function locomotionPose(f: Fighter, phase: number): Pose {
   if (guard) {
     const breathe = Math.sin(phase * 3.1) * 2;
     const gPush = f.guardRecoil * -14 * f.face;
-    handA = { x: chest.x + f.face * 36 + gPush, y: chest.y - 18 + breathe };
-    handB = { x: chest.x + f.face * 10 + gPush * 0.6, y: chest.y - 5 - breathe };
+    if (f.style === 0) {
+      handA = { x: chest.x + f.face * 34 + gPush, y: chest.y - 8 + breathe };
+      handB = { x: chest.x + f.face * 10 + gPush * 0.6, y: chest.y + 14 - breathe };
+    } else if (f.style === 1) {
+      handA = { x: chest.x + f.face * 36 + gPush, y: chest.y - 24 + breathe };
+      handB = { x: chest.x - f.face * 24 + gPush * 0.6, y: chest.y - 12 - breathe };
+    } else if (f.style === 2) {
+      handA = { x: chest.x + f.face * 42 + gPush, y: chest.y + 4 + breathe };
+      handB = { x: chest.x + f.face * 16 + gPush * 0.6, y: chest.y - 10 - breathe };
+    } else {
+      handA = { x: chest.x + f.face * 30 + gPush, y: chest.y - 14 + breathe };
+      handB = { x: chest.x - f.face * 20 + gPush * 0.6, y: chest.y + 14 - breathe };
+    }
   }
 
   const armA = solveLimbIK(sa, handA, 38, f.face);
@@ -895,29 +1706,37 @@ function locomotionPose(f: Fighter, phase: number): Pose {
 function recoilPose(f: Fighter, phase: number): Pose {
   const g = readyPose(f, phase);
   const t = f.reactionT;
-  const amount = smoothstep(0, 0.05, t) * Math.exp(-Math.max(0, t - 0.05) * 5.2);
-  const follow = smoothstep(0.02, 0.11, t) * Math.exp(-Math.max(0, t - 0.11) * 4.5);
+  const gbMult = f.guardLock > 0.2 ? 1.32 : 1.0;
+  const rawAmount = smoothstep(0, 0.05, t) * Math.exp(-Math.max(0, t - 0.05) * (f.guardLock > 0.2 ? 2.4 : 5.2)) * gbMult;
+  const rawFollow = smoothstep(0.02, 0.11, t) * Math.exp(-Math.max(0, t - 0.11) * (f.guardLock > 0.2 ? 2.2 : 4.5)) * gbMult;
   const body = f.reaction === 'body';
+  const gutFactor = body && f.gutBend > 0.05 ? Math.min(0.95, f.gutBend * 0.55) : 0;
+  const amount = Math.max(gutFactor, rawAmount);
+  const follow = Math.max(gutFactor * 0.9, rawFollow);
+  const bendBoost = body ? 1 + Math.min(0.85, f.gutBend * 0.48) : 1;
 
-  g.hip.x += -f.face * (body ? 12 : 6) * follow;
-  g.hip.y += (body ? 14 : 6) * follow;
-  g.waist.x += f.face * (body ? 12 : -12) * amount;
-  g.waist.y += (body ? 10 : 2) * amount;
-  g.chest.x += f.face * (body ? 28 : -24) * amount;
-  g.chest.y += body ? 16 * amount : 4 * follow;
-  g.neck.x += f.face * (body ? 33 : -29) * amount;
-  g.neck.y += body ? 17 * amount : 3 * follow;
-  g.head.x += f.face * (body ? 39 : -38) * amount;
-  g.head.y += body ? 20 * amount : 1;
-  g.headTilt = (body ? 0.52 : -0.58) * amount;
+  g.hip.x += -f.face * (body ? 12 * bendBoost : 6) * follow;
+  g.hip.y = Math.min(FLOOR_Y - 40, g.hip.y + (body ? 14 * bendBoost : 6) * follow);
+  g.waist.x += f.face * (body ? 12 * bendBoost : -12) * amount;
+  g.waist.y += (body ? 10 * bendBoost : 2) * amount;
+  g.chest.x += f.face * (body ? 28 * bendBoost : -24) * amount;
+  g.chest.y += body ? 16 * bendBoost * amount : 4 * follow;
+  g.neck.x += f.face * (body ? 33 * bendBoost : -29) * amount;
+  g.neck.y += body ? 17 * bendBoost * amount : 3 * follow;
+  g.head.x += f.face * (body ? 39 * bendBoost : -38) * amount;
+  g.head.y += body ? 20 * bendBoost * amount : 1;
+  g.headTilt = (body ? Math.min(0.95, 0.52 * bendBoost) : -0.58) * amount;
 
   g.sa = { x: g.chest.x + f.face * 4, y: g.chest.y };
   g.sb = { x: g.chest.x - f.face * 4, y: g.chest.y + 3 };
   const ha: Vec2 = {
-    x: g.chest.x + f.face * (body ? 16 : 24),
-    y: g.chest.y + (body ? 16 : -24),
+    x: g.chest.x + f.face * (body ? 14 : 24),
+    y: g.chest.y + (body ? 18 + Math.min(10, f.gutBend * 5) : -24),
   };
-  const hb: Vec2 = { x: g.chest.x - f.face * 10, y: g.chest.y + (body ? 24 : 2) };
+  const hb: Vec2 = {
+    x: g.chest.x - f.face * (body ? 4 : 10),
+    y: g.chest.y + (body ? 24 + Math.min(8, f.gutBend * 4) : 2),
+  };
   g.footB.x -= f.face * 14 * follow;
 
   const armA = solveLimbIK(g.sa, ha, 38, f.face);
@@ -1019,20 +1838,22 @@ function attackPose(f: Fighter, duration: number): Pose {
   const keys = getAttackFrames(f.attack);
   const t = clamp(f.attackT / Math.max(0.05, duration), 0, 1);
 
+  const coilEnd = f.attack === 38 || f.attack === 43 ? 0.24 : 0.16;
+  const snapEnd = f.attack === 38 || f.attack === 43 ? 0.42 : 0.34;
   let data: AttackFrameData;
-  if (t < 0.16) {
-    data = mixFrames(keys[0], keys[1], smoothstep(0, 0.16, t));
-  } else if (t < 0.34) {
-    data = mixFrames(keys[1], keys[2], easeOutQuint((t - 0.16) / 0.18));
-  } else if (t < 0.56) {
+  if (t < coilEnd) {
+    data = mixFrames(keys[0], keys[1], smoothstep(0, coilEnd, t));
+  } else if (t < snapEnd) {
+    data = mixFrames(keys[1], keys[2], easeOutQuint((t - coilEnd) / (snapEnd - coilEnd)));
+  } else if (t < 0.58) {
     data = cloneFrame(keys[2]);
   } else if (t < 0.78) {
-    data = mixFrames(keys[2], keys[1], smoothstep(0.56, 0.78, t));
+    data = mixFrames(keys[2], keys[1], smoothstep(0.58, 0.78, t));
   } else {
     data = mixFrames(keys[1], keys[0], smoothstep(0.78, 1.0, t));
   }
 
-  const extension = smoothstep(0.16, 0.34, t) * (1 - smoothstep(0.56, 0.82, t));
+  const extension = smoothstep(coilEnd, snapEnd, t) * (1 - smoothstep(0.58, 0.82, t));
   data.rear = keys[2].rear;
   data.straight = keys[2].straight;
   data.knee = keys[2].knee;
@@ -1132,22 +1953,45 @@ function airbornePose(f: Fighter): Pose {
   );
   data.spineBend = f.vy > 0 ? 10 : -8;
   if (
-    ['launch', 'ko', 'head', 'twist', 'body', 'stagger'].includes(f.reaction) &&
+    ['launch', 'fall', 'ko', 'head', 'twist', 'body', 'stagger'].includes(f.reaction) &&
     f.stun > 0
   ) {
-    const t = smoothstep(0, 0.12, f.reactionT);
-    const recoil = baseFrame(
-      { x: -6, y: -68 },
-      -46,
-      { x: 50, y: -18 },
-      { x: -38, y: -12 },
-      { x: -45, y: 16 },
-      { x: 25, y: -35 },
-      0.35,
-      -0.35
+    const t = smoothstep(0, 0.14, f.reactionT);
+    const fallMix =
+      f.vy < -120 && (f.knockdown || f.reaction === 'fall' || f.reaction === 'ko')
+        ? smoothstep(-120, -440, f.vy)
+        : 0;
+    // Stretched backward launch flight (slight curve at spine, legs hanging naturally — no legs flung in the air)
+    const launchStretch = baseFrame(
+      { x: -2, y: -86 },
+      -34,
+      { x: 22, y: 14 },
+      { x: -8, y: 16 },
+      { x: 26, y: -28 },
+      { x: -24, y: 10 },
+      0.16,
+      0.24
     );
-    recoil.spineBend = -22;
-    recoil.headTilt = -0.4;
+    launchStretch.spineBend = -10;
+    launchStretch.squash = 1.08;
+    launchStretch.headTilt = -0.28;
+
+    // Gradual pitch back toward horizontal right before landing onto the back
+    const backFall = baseFrame(
+      { x: -2, y: -64 },
+      -68,
+      { x: 58, y: -6 },
+      { x: 42, y: -8 },
+      { x: -28, y: -10 },
+      { x: 18, y: -22 },
+      0.2,
+      0.25
+    );
+    backFall.spineBend = -6;
+    backFall.squash = 1.05;
+    backFall.headTilt = -0.34;
+
+    const recoil = mixFrames(launchStretch, backFall, fallMix);
     data = mixFrames(data, recoil, t);
   }
   const g = solveAttackFrame(f, data, 0);
@@ -1181,7 +2025,7 @@ function airbornePose(f: Fighter): Pose {
   return g;
 }
 
-export function targetPose(f: Fighter, phase: number): Pose {
+function rawTargetPose(f: Fighter, phase: number): Pose {
   if (
     f.y <= 0 &&
     (f.attack < 0 || f.stun > 0) &&
@@ -1205,6 +2049,41 @@ export function targetPose(f: Fighter, phase: number): Pose {
     return dashPose(f);
   }
   return locomotionPose(f, phase);
+}
+
+export function targetPose(f: Fighter, phase: number): Pose {
+  const g = rawTargetPose(f, phase);
+  const hScale = f.stats?.heightScale ?? 1;
+  if (Math.abs(hScale - 1) > 0.001) {
+    const ox = f.x;
+    const oy = FLOOR_Y - f.y;
+    for (const k of [
+      'hip',
+      'waist',
+      'chest',
+      'neck',
+      'head',
+      'sa',
+      'sb',
+      'ea',
+      'eb',
+      'handA',
+      'handB',
+      'ka',
+      'kb',
+      'footA',
+      'footB',
+    ] as const) {
+      g[k] = {
+        x: ox + (g[k].x - ox) * hScale,
+        y: oy + (g[k].y - oy) * hScale,
+      };
+    }
+    const footScale = f.style === 0 ? 1.24 : f.style === 1 ? 1.1 : f.style === 2 ? 1.06 : 0.92;
+    g.footA.y = Math.min(g.footA.y, FLOOR_Y - footDrop(g.toeA) * footScale);
+    g.footB.y = Math.min(g.footB.y, FLOOR_Y - footDrop(g.toeB) * footScale);
+  }
+  return g;
 }
 
 export function resolvePose(f: Fighter, phase: number): Pose {
@@ -1243,8 +2122,9 @@ export function resolvePose(f: Fighter, phase: number): Pose {
   if (typeof f.poseFrom.headTilt === 'number') {
     g.headTilt = lerp(f.poseFrom.headTilt, g.headTilt, weight);
   }
-  g.footA.y = Math.min(g.footA.y, FLOOR_Y - footDrop(g.toeA));
-  g.footB.y = Math.min(g.footB.y, FLOOR_Y - footDrop(g.toeB));
+  const footScale = f.style === 0 ? 1.24 : f.style === 1 ? 1.1 : f.style === 2 ? 1.06 : 0.92;
+  g.footA.y = Math.min(g.footA.y, FLOOR_Y - footDrop(g.toeA) * footScale);
+  g.footB.y = Math.min(g.footB.y, FLOOR_Y - footDrop(g.toeB) * footScale);
   return g;
 }
 
