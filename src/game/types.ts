@@ -96,65 +96,6 @@ export interface PendingAction {
   dir: Vec2;
 }
 
-export type RelativeDirection =
-  | 'neutral'
-  | 'forward'
-  | 'back'
-  | 'up'
-  | 'down'
-  | 'up-forward'
-  | 'down-forward'
-  | 'up-back'
-  | 'down-back';
-
-export type AttackButton = 'punch' | 'kick' | 'dash' | 'special';
-
-export type MoveCategory =
-  | 'basic'
-  | 'combo'
-  | 'sweep'
-  | 'dash'
-  | 'special'
-  | 'ultimate';
-
-export type HitEffectType =
-  | 'lightFlinch'
-  | 'stagger'
-  | 'launch'
-  | 'knockdown'
-  | 'pushback'
-  | 'counter';
-
-export interface FighterMove {
-  id: string;
-  character: 'crane' | 'mountain' | 'tiger' | 'shadow';
-  name: string;
-  category: MoveCategory;
-  input: {
-    direction?: RelativeDirection;
-    button: AttackButton;
-    sequenceLabel: string;
-    requiresUltimateMeter?: boolean;
-  };
-  poseMoveId: number;
-  damage: number;
-  energyCost: number;
-  cooldownSec?: number;
-  startupMs: number;
-  activeMs: number;
-  recoveryMs: number;
-  range: number;
-  hitEffect: HitEffectType;
-  reaction: ReactionType;
-  push: number;
-  canBeBlocked: boolean;
-  canBeInterrupted: boolean;
-  requiresConfirmedHit?: boolean;
-  followUpMoveIds?: string[];
-  animationKey: string;
-  description: string;
-}
-
 export interface Fighter {
   uid: number;
   x: number;
@@ -235,19 +176,9 @@ export interface Fighter {
   assistCd: number;
   naked: boolean;
   attackFacing: number;
-  evade: '' | 'backflip' | 'rollForward' | 'rollBack' | 'sidestep';
+  evade: '' | 'backflip';
   evadeT: number;
-  evadeDuration: number;
-  evadeCd: number;
-  crouching: boolean;
   invulnerable: number;
-  counterActive: number;
-  counterTriggered: boolean;
-  craneMoveId: string;
-  craneLastHitMoveId: string;
-  craneLastHitConnected: boolean;
-  craneComboWindow: number;
-  specialCooldowns: Record<string, number>;
   poseFrom: Partial<Pose> | null;
   transitionElapsed: number;
   transitionDuration: number;
