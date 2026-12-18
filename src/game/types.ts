@@ -125,6 +125,125 @@ export type HitEffectType =
   | 'pushback'
   | 'counter';
 
+export type FighterId = 'mountain' | 'crane' | 'tiger' | 'shadow';
+
+export type V1Effect =
+  | 'flinch'
+  | 'stagger'
+  | 'heavyStagger'
+  | 'launch'
+  | 'knockdown'
+  | 'sweep'
+  | 'fallContinue'
+  | 'brace'
+  | 'deflect';
+
+export type HitHeight = 'low' | 'mid' | 'high' | 'air';
+
+export type AbilityKey = 'brace' | 'deflect' | 'grapple';
+
+export type LimbRole =
+  | 'leadHand'
+  | 'rearHand'
+  | 'leadElbow'
+  | 'rearElbow'
+  | 'leadFoot'
+  | 'rearFoot'
+  | 'leadKnee'
+  | 'rearKnee'
+  | 'groundShock';
+
+export interface MoveHitGroup {
+  fromF: number;
+  toF: number;
+  damage: number;
+  rangeH: number;
+  knockbackH: number;
+  stunF: number;
+  effect: V1Effect;
+  height: HitHeight;
+  limb: LimbRole;
+  continueOn?: 'hit' | 'hitOrBlock';
+  event?: 'grappleCapture' | 'grappleSlam';
+  stepH?: number;
+  hitStopF?: number;
+  poseId?: number;
+  label?: string;
+}
+
+export interface V1AirborneSpec {
+  takeoffF: number;
+  forwardH: number; // signed (+ forward, - back)
+  peakH: number;
+  flightF: number;
+  airStartupF?: number;
+  airActiveF?: number;
+  vaultCross?: boolean;
+}
+
+export interface V1Move {
+  id: string;
+  fighter: FighterId;
+  name: string;
+  category: MoveCategory;
+  sequenceLabel: string;
+  poseMoveId: number;
+  airPoseMoveId?: number;
+  startupF: number;
+  activeF: number;
+  recoveryF: number;
+  state: 'ground' | 'air' | 'groundOrAir';
+  hits: MoveHitGroup[];
+  energyCost: number;
+  cooldownSec?: number;
+  routeTravelH?: number;
+  postHitRetreatH?: number;
+  retreatThenReturn?: { retreatH: number; retreatEndF: number; brakeEndF: number; returnH: number };
+  airborneSpec?: V1AirborneSpec;
+  launchSpec?: { peakH: number; driftH: number };
+  landingRecovery?: boolean;
+  lowProfileWindowF?: [number, number];
+  isSpinOrTurn?: boolean;
+  evadeKind?: '' | 'sidestepHop' | 'sidestepSlip' | 'backflip' | 'rollForward' | 'rollBack';
+  tokenGranted?: 'sweepFall';
+  tokenRequired?: 'sweepFall';
+  abilityKey?: AbilityKey;
+  ultimate?: boolean;
+  blockable: boolean;
+  interruptible: boolean;
+  description: string;
+}
+
+export interface RouteEdge {
+  from: string;
+  button: AttackButton;
+  direction: RelativeDirection;
+  to: string;
+  condition: 'hit' | 'sweepFall' | 'dashLate' | 'landingHit';
+  bufferF: number;
+  minRecoveryF: number;
+  routeContext?: string;
+  nextRouteContext?: string;
+  terminal?: boolean;
+  limbVariant?: 'lead' | 'rear';
+  travelRangeF?: [number, number];
+}
+
+export interface StarterEntry {
+  fighter: FighterId;
+  button: AttackButton;
+  direction: RelativeDirection;
+  moveId: string;
+  modifier?: 'dash';
+}
+
+export interface BufferedV1Input {
+  kind: AttackButton | 'Sweep';
+  dir: Vec2;
+  relDir: RelativeDirection;
+  ttlF: number;
+}
+
 export interface FighterMove {
   id: string;
   character: 'crane' | 'mountain' | 'tiger' | 'shadow';
@@ -248,6 +367,41 @@ export interface Fighter {
   craneLastHitConnected: boolean;
   craneComboWindow: number;
   specialCooldowns: Record<string, number>;
+  // Shared v1.0 4-fighter combat state
+  v1MoveId: string;
+  v1RouteContext: string;
+  v1TerminalChain: boolean;
+  v1LimbVariant: '' | 'lead' | 'rear';
+  v1AirStarted: boolean;
+  v1GroupHitMask: number;
+  v1GroupFailed: boolean;
+  v1GroupFailedAtF: number;
+  v1LastHitMoveId: string;
+  v1LastHitConnected: boolean;
+  v1LastHitBlocked: boolean;
+  v1ComboWindow: number;
+  v1LandingPending: boolean;
+  v1LandingMoveId: string;
+  v1LandingConfirm: boolean;
+  v1LandingTimer: number;
+  v1RecoveryElapsedF: number;
+  v1UsedAirAction: boolean;
+  v1JuggleLaunched: boolean;
+  v1JuggleAirHit: boolean;
+  sweepTokenTargetUid: number;
+  sweepTokenTimer: number;
+  sweepTokenFromId: string;
+  bufferedInput: BufferedV1Input | null;
+  braceActive: number;
+  braceConsumed: boolean;
+  deflectFollowUpQueued: boolean;
+  deflectCueTimer: number;
+  comboHitCount: number;
+  dashTravelUsedH: number;
+  v1TravelRemainingPx: number;
+  v1TravelSpeedPx: number;
+  knockdownStage: '' | 'fall' | 'down' | 'getup';
+  grapplePhase: '' | 'reach' | 'captured' | 'slam' | 'failed';
   poseFrom: Partial<Pose> | null;
   transitionElapsed: number;
   transitionDuration: number;
