@@ -1,4 +1,5 @@
 import { AudioEngine } from './audio';
+import { CRANE_MOVES, CRANE_MOVE_MAP } from './craneMoves';
 import {
   ARENAS,
   DEFAULT_CONTROLS,
@@ -22,20 +23,6 @@ import {
   VIEWPORT_W,
 } from './constants';
 import {
-  HP_SCALE,
-  STAGE_H,
-  V1_MOVES,
-  WALK_SPEED_MULTIPLIER,
-  fighterIdFromStyle,
-  getActiveHitGroup,
-  getMoveActiveFrames,
-  getMoveStartupFrames,
-  getMoveTotalFrames,
-  resolveCanonicalMoveId,
-  resolveChainEdge,
-  resolveStarterMove,
-} from './fighterMoves';
-import {
   advanceMotion,
   captureTransitionFrom,
   clampMotionFeet,
@@ -53,11 +40,10 @@ import {
   stepSashChain,
 } from './rig';
 import {
-  AttackButton,
   BloodParticle,
   DustCloud,
   Fighter,
-  FighterId,
+  FighterMove,
   GameModeId,
   GameSettings,
   GhostTrail,
@@ -65,7 +51,6 @@ import {
   HitSpark,
   HudSnapshot,
   ImpactRing,
-  MoveHitGroup,
   MoveSpec,
   Particle,
   PlayerProgress,
@@ -73,10 +58,8 @@ import {
   PowerWave,
   PracticePartner,
   RelativeDirection,
-  RouteEdge,
   SlashLine,
   SmearArc,
-  V1Move,
   Vec2,
 } from './types';
 import {
@@ -110,8 +93,6 @@ interface Contact {
   move: MoveSpec;
   point: Vec2;
   id: number;
-  group?: MoveHitGroup;
-  groupIndex?: number;
 }
 
 function closestDistanceBetweenSegments(
@@ -512,40 +493,6 @@ export class WuxiaEngine {
       craneLastHitConnected: false,
       craneComboWindow: 0,
       specialCooldowns: {},
-      v1MoveId: '',
-      v1RouteContext: '',
-      v1TerminalChain: false,
-      v1LimbVariant: '',
-      v1AirStarted: false,
-      v1GroupHitMask: 0,
-      v1GroupFailed: false,
-      v1GroupFailedAtF: 0,
-      v1LastHitMoveId: '',
-      v1LastHitConnected: false,
-      v1LastHitBlocked: false,
-      v1ComboWindow: 0,
-      v1LandingPending: false,
-      v1LandingMoveId: '',
-      v1LandingConfirm: false,
-      v1LandingTimer: 0,
-      v1RecoveryElapsedF: 0,
-      v1UsedAirAction: false,
-      v1JuggleLaunched: false,
-      v1JuggleAirHit: false,
-      sweepTokenTargetUid: -1,
-      sweepTokenTimer: 0,
-      sweepTokenFromId: '',
-      bufferedInput: null,
-      braceActive: 0,
-      braceConsumed: false,
-      deflectFollowUpQueued: false,
-      deflectCueTimer: 0,
-      comboHitCount: 0,
-      dashTravelUsedH: 0,
-      v1TravelRemainingPx: 0,
-      v1TravelSpeedPx: 0,
-      knockdownStage: '',
-      grapplePhase: '',
       poseFrom: null,
       transitionElapsed: 1,
       transitionDuration: 0.1,
@@ -885,7 +832,7 @@ export class WuxiaEngine {
       const count = recent ? (this.tapCount.get('Shift') ?? 0) + 1 : 1;
       this.tapCount.set('Shift', count);
       this.lastTap.set('Shift', this.inputClock);
-      this.performAction(p, count >= 2 && !this.isV1Controlled(p) ? 'BurstDash' : 'Dash');
+      this.performAction(p, count >= 2 && !this.isCraneControlled(p) ? 'BurstDash' : 'Dash');
     }
   }
 
@@ -990,7 +937,7 @@ export class WuxiaEngine {
     this.tapCount.set(name, count);
     this.lastTap.set(name, this.inputClock);
 
-    if (name === 'Dash' && count === 2 && !this.isV1Controlled(p)) {
+    if (name === 'Dash' && count === 2 && !this.isCraneControlled(p)) {
       this.performAction(p, 'BurstDash');
     } else {
       this.performAction(p, name === 'Jump' ? 'jump' : name);
@@ -1175,16 +1122,8 @@ export class WuxiaEngine {
     }
   }
 
-  private isV1Controlled(f: Fighter): boolean {
-    return !this.isSurvivalEnemy(f);
-  }
-
-  private getV1Move(f: Fighter): V1Move | null {
-    return f.v1MoveId ? (V1_MOVES[resolveCanonicalMoveId(f.v1MoveId)] ?? null) : null;
-  }
-
-  private isV1UltimateActive(f: Fighter): boolean {
-    return Boolean(this.getV1Move(f)?.ultimate);
+  private isCraneControlled(f: Fighter): boolean {
+    return f.style === 1 && !this.isSurvivalEnemy(f);
   }
 
   private resolveRelativeDirection(iv: Vec2, face: number): RelativeDirection {
@@ -1205,32 +1144,50 @@ export class WuxiaEngine {
     return 'neutral';
   }
 
+  private getCraneMove(f: Fighter): FighterMove | null {
+    return f.craneMoveId ? (CRANE_MOVE_MAP[f.craneMoveId] ?? null) : null;
+  }
+
   private getAttackDuration(f: Fighter): number {
-    if (f.specialStage < 0 && this.isV1Controlled(f)) {
-      const vm = this.getV1Move(f);
-      if (vm) {
-        if (vm.hits.length > 1 && f.v1GroupFailed) {
-          return Math.max(0.08, (f.v1GroupFailedAtF + vm.recoveryF) / 60);
-        }
-        return Math.max(0.08, getMoveTotalFrames(vm, f.v1AirStarted) / 60);
+    if (f.specialStage < 0) {
+      const cm = this.getCraneMove(f);
+      if (cm) {
+        return Math.max(0.08, (cm.startupMs + cm.activeMs + cm.recoveryMs) / 1000);
       }
     }
     return MOVES[f.attack]?.duration ?? 0.25;
   }
 
   private getActiveWindow(f: Fighter, move: MoveSpec): [number, number] {
-    if (f.specialStage < 0 && this.isV1Controlled(f)) {
-      const vm = this.getV1Move(f);
-      if (vm) {
-        const startF = getMoveStartupFrames(vm, f.v1AirStarted);
-        const activeF = getMoveActiveFrames(vm, f.v1AirStarted);
-        const total = Math.max(1, startF + activeF + vm.recoveryF);
-        return [clamp(startF / total, 0.04, 0.8), clamp((startF + activeF) / total, 0.14, 0.96)];
+    if (f.specialStage < 0) {
+      const cm = this.getCraneMove(f);
+      if (cm) {
+        const total = Math.max(1, cm.startupMs + cm.activeMs + cm.recoveryMs);
+        return [
+          clamp(cm.startupMs / total, 0.08, 0.72),
+          clamp((cm.startupMs + cm.activeMs) / total, 0.22, 0.92),
+        ];
       }
     }
-    const isRapidOrSlam = [
-      34, 35, 36, 39, 40, 41, 44, 45, 46, 47, 48, 49, 50, 51, 54, 55, 57, 58,
-    ].includes(f.attack);
+    const isRapidOrSlam =
+      f.attack === 34 ||
+      f.attack === 35 ||
+      f.attack === 36 ||
+      f.attack === 39 ||
+      f.attack === 40 ||
+      f.attack === 41 ||
+      f.attack === 44 ||
+      f.attack === 45 ||
+      f.attack === 46 ||
+      f.attack === 47 ||
+      f.attack === 48 ||
+      f.attack === 49 ||
+      f.attack === 50 ||
+      f.attack === 51 ||
+      f.attack === 54 ||
+      f.attack === 55 ||
+      f.attack === 57 ||
+      f.attack === 58;
     return (
       move.activeWindow ?? [
         f.attack === 38 || f.attack === 43 ? 0.3 : isRapidOrSlam ? 0.16 : 0.25,
@@ -1239,115 +1196,90 @@ export class WuxiaEngine {
     );
   }
 
-  private resolveSpecialDirection(fid: FighterId, relDir: RelativeDirection): RelativeDirection {
-    if (resolveStarterMove(fid, 'special', relDir)) return relDir;
-    if (relDir === 'up-back') return 'back';
-    if (relDir === 'down-forward' || relDir === 'down-back') return 'down';
-    if (relDir === 'up-forward') return 'up';
-    return 'neutral';
-  }
-
-  private mapKindToV1Button(kind: string): AttackButton | null {
-    if (kind === 'Punch') return 'punch';
-    if (kind === 'Kick' || kind === 'Sweep') return 'kick';
-    if (kind === 'Dash' || kind === 'BurstDash') return 'dash';
-    if (kind === 'Special') return 'special';
-    return null;
-  }
-
-  private applyV1EvadeMotion(f: Fighter, vm: V1Move): void {
-    const kind = vm.evadeKind;
-    if (!kind) return;
-    const totalSec = Math.max(0.18, getMoveTotalFrames(vm, false) / 60);
-    f.evadeT = 0;
-    f.evadeDuration = totalSec;
-    f.evadeCd = 0.42;
-    if (kind === 'sidestepHop') {
-      f.evade = 'sidestep';
-      f.crouching = false;
-      f.y = Math.max(1, f.y);
-      f.vy = capAirLaunchVy(f.y, 240, MAX_AIR_APEX_Y);
-      f.invulnerable = 0.15;
-    } else if (kind === 'sidestepSlip') {
-      f.evade = 'sidestep';
-      f.crouching = true;
-    } else if (kind === 'backflip') {
-      f.evade = 'backflip';
-      f.crouching = false;
-      f.y = Math.max(1, f.y);
-      f.vy = capAirLaunchVy(f.y, 415, MAX_AIR_APEX_Y);
-      f.invulnerable = 0.16;
-    } else if (kind === 'rollForward') {
-      f.evade = 'rollForward';
-      f.crouching = true;
-    } else if (kind === 'rollBack') {
-      f.evade = 'rollBack';
-      f.crouching = true;
-    }
-  }
-
-  private beginV1Move(
+  private triggerCraneEvade(
     f: Fighter,
-    vm: V1Move,
-    nextRouteContext = '',
-    terminal = false,
-    limbVariant: '' | 'lead' | 'rear' = '',
+    kind: 'sidestep' | 'backflip' | 'rollForward' | 'rollBack',
+    _dirFactor: number
+  ): boolean {
+    if (
+      f.stun > 0 ||
+      f.attack >= 0 ||
+      f.specialStage >= 0 ||
+      f.evade !== '' ||
+      f.evadeCd > 0 ||
+      f.y > 1 ||
+      f.hp <= 0
+    ) {
+      return false;
+    }
+    const cost = kind === 'backflip' ? 9 : kind === 'sidestep' ? 7 : 8;
+    if (f.energy < cost) {
+      if (f === this.fighters[0]) this.announce('Low stamina', 0.9);
+      return false;
+    }
+    captureTransitionFrom(f, resolvePose(f, this.phase), 0.06);
+    f.energy -= cost;
+    f.evade = kind;
+    f.evadeT = 0;
+    f.crouching = kind === 'rollForward' || kind === 'rollBack';
+    if (kind === 'sidestep') {
+      f.evadeDuration = 0.265;
+      f.evadeCd = 0.55;
+      f.vx = f.face * 95;
+      if (f === this.fighters[0]) this.setMpMoveLabel('Crane Sidestep', 1.2);
+    } else if (kind === 'backflip') {
+      f.evadeDuration = 0.465;
+      f.evadeCd = 0.65;
+      f.y = 1;
+      f.vy = 435;
+      f.vx = -f.face * 390;
+      if (f === this.fighters[0]) this.setMpMoveLabel('Backflip Escape', 1.3);
+    } else if (kind === 'rollForward') {
+      f.evadeDuration = 0.395;
+      f.evadeCd = 0.58;
+      f.vx = f.face * 490;
+      if (f === this.fighters[0]) this.setMpMoveLabel('Rolling Entry', 1.3);
+    } else {
+      f.evadeDuration = 0.36;
+      f.evadeCd = 0.58;
+      f.vx = -f.face * 450;
+      if (f === this.fighters[0]) this.setMpMoveLabel('Feather Roll Back', 1.2);
+    }
+    this.audio.playSfx('dash', this.settings.soundEnabled, 0.7);
+    return true;
+  }
+
+  private beginCraneMove(
+    f: Fighter,
+    craneId: string,
+    overridePoseId?: number,
+    overrideLabel?: string,
     freeCost = false
   ): boolean {
-    const fid = fighterIdFromStyle(f.style);
-    if (vm.fighter !== fid) return false;
-
-    const inAir = f.y > 12;
-    if (inAir && vm.state === 'ground') return false;
-    if (inAir && f.v1UsedAirAction) return false;
+    const cm = CRANE_MOVE_MAP[craneId];
+    if (!cm) return false;
+    const poseId = overridePoseId ?? cm.poseMoveId;
+    if (poseId < 0 || !MOVES[poseId]) return false;
 
     if (!freeCost) {
-      if (vm.ultimate) {
-        if (f.y > 6) {
-          if (f === this.fighters[0]) this.announce('Must be grounded for Ultimate', 0.9);
-          return false;
-        }
-        if (f.meter < 99.9) {
-          if (f === this.fighters[0]) {
-            this.announce(`Ultimate charging (${Math.floor(f.meter)}%)`, 1.0);
-          }
-          return false;
-        }
-        f.meter = 0;
-      } else if (vm.category === 'special') {
-        const cd = f.specialCooldowns[vm.id] ?? 0;
-        if (cd > 0) {
-          if (f === this.fighters[0]) this.announce(`${vm.name} recharging (${cd.toFixed(1)}s)`, 0.9);
-          return false;
-        }
-        if (f.meter < vm.energyCost) {
-          if (f === this.fighters[0]) {
-            this.announce(`Need ${vm.energyCost}% Spirit Meter for ${vm.name}`, 0.9);
-          }
-          return false;
-        }
-        f.meter = Math.max(0, f.meter - vm.energyCost);
-        if (vm.cooldownSec && vm.cooldownSec > 0) {
-          f.specialCooldowns[vm.id] = vm.cooldownSec;
-        }
-      } else if (vm.category === 'dash') {
-        if (f.dashCd > 0) return false;
-        if (f.energy < 6) {
-          if (f === this.fighters[0]) this.announce('Low stamina', 0.8);
-          return false;
-        }
-        f.energy -= 6;
-        f.dashCd = 0.4;
+      const cd = f.specialCooldowns[craneId] ?? 0;
+      if (cd > 0) {
+        if (f === this.fighters[0]) this.announce(`${cm.name} recharging (${cd.toFixed(1)}s)`, 1.0);
+        return false;
+      }
+      if (f.energy < cm.energyCost) {
+        if (f === this.fighters[0]) this.announce('Recover stamina before striking', 1.0);
+        return false;
+      }
+      f.energy -= cm.energyCost;
+      if (cm.cooldownSec && cm.cooldownSec > 0) {
+        f.specialCooldowns[craneId] = cm.cooldownSec;
       }
     }
 
-    const poseId = inAir && vm.airPoseMoveId !== undefined ? vm.airPoseMoveId : vm.poseMoveId;
-    if (poseId >= 0 && !MOVES[poseId]) return false;
-
-    // Preserve C15 / M10 / T16 / SH17 back-attack facing rule: hit behind if rival is behind, else turn to kick front rival
-    if (poseId >= 0 && MOVES[poseId]?.isBackAttack) {
+    if (craneId === 'C15') {
       const behindRival = this.fighters.some(
-        (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 160
+        (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 155
       );
       if (!behindRival) {
         captureTransitionFrom(f, resolvePose(f, this.phase), 0.05);
@@ -1357,9 +1289,9 @@ export class WuxiaEngine {
           clampMotionFeet(f);
         }
       }
-    } else if (vm.id === 'C07' || vm.id === 'M07' || vm.id === 'T10' || vm.id === 'SH10') {
+    } else if (craneId === 'C07') {
       const behindRival = this.fighters.find(
-        (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 145
+        (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 140
       );
       if (behindRival) {
         const nextFace = Math.sign(behindRival.x - f.x);
@@ -1374,384 +1306,20 @@ export class WuxiaEngine {
       }
     }
 
-    // Clear previous transient V1 move state
-    f.v1MoveId = vm.id;
-    f.v1RouteContext = nextRouteContext;
-    f.v1TerminalChain = terminal;
-    f.v1LimbVariant = limbVariant;
-    f.v1AirStarted = inAir;
-    if (inAir && vm.category !== 'dash') {
-      f.v1UsedAirAction = true;
-    }
-    f.v1GroupHitMask = 0;
-    f.v1GroupFailed = false;
-    f.v1GroupFailedAtF = 0;
-    f.v1RecoveryElapsedF = 0;
-    f.v1LandingPending = false;
-    f.v1LandingConfirm = false;
-    f.v1LandingTimer = 0;
-    f.v1TravelRemainingPx = 0;
-    f.v1TravelSpeedPx = 0;
-    f.braceActive = 0;
-    f.braceConsumed = false;
-    f.counterActive = 0;
-    f.counterTriggered = false;
-    f.grapplePhase = '';
-    f.throwVictimUid = -1;
-    f.specialCrossed = false;
-    f.crossTime = 0;
-    f.crouching = Boolean(vm.lowProfileWindowF && !inAir);
-
-    if (vm.tokenRequired === 'sweepFall') {
-      f.sweepTokenTimer = 0;
-      f.sweepTokenTargetUid = -1;
-      f.sweepTokenFromId = '';
-    }
-
-    // Abilities
-    const startupF = getMoveStartupFrames(vm, inAir);
-    const activeF = getMoveActiveFrames(vm, inAir);
-    if (vm.abilityKey === 'brace') {
-      f.braceActive = (startupF + activeF) / 60;
-      f.braceConsumed = false;
-    } else if (vm.abilityKey === 'deflect') {
-      f.counterActive = (startupF + activeF) / 60;
-      f.counterTriggered = false;
-    } else if (vm.abilityKey === 'grapple') {
-      f.grapplePhase = 'reach';
-    }
-
-    // Ultimate visual flair
-    if (vm.ultimate) {
-      f.focus = 3.0;
-      this.superFlash = Math.max(this.superFlash, 0.28);
-      if (fid === 'shadow') this.eclipseAlpha = 0.5;
-      this.waves.push({
-        x: f.x,
-        y: FLOOR_Y - 65,
-        life: 0.65,
-        maxLife: 0.65,
-        color: f.rimColor,
-      });
-      this.spawnBurst(f.x, FLOOR_Y - 70, f.rimColor, 24);
-      this.announce(vm.name, 2.0);
-      this.audio.playSfx('power', this.settings.soundEnabled);
-    } else if (vm.category === 'special') {
-      this.audio.playSfx('power', this.settings.soundEnabled, 0.55);
-    }
-
-    // Root travel / dash / evade setup
-    if (vm.category === 'dash') {
-      captureTransitionFrom(f, resolvePose(f, this.phase), 0.05);
-      f.dashTravelUsedH = 0;
-      if (vm.evadeKind) {
-        this.applyV1EvadeMotion(f, vm);
-      }
-      if (vm.routeTravelH) {
-        const spanSec = Math.max(0.1, (startupF + activeF) / 60);
-        f.dash = spanSec;
-        f.dashTotal = spanSec;
-        f.dashDir = vm.routeTravelH >= 0 ? f.face : -f.face;
-        f.vx = (vm.routeTravelH * STAGE_H * f.face) / spanSec;
-        f.v1TravelRemainingPx = vm.routeTravelH * STAGE_H;
-        f.v1TravelSpeedPx = (vm.routeTravelH * STAGE_H) / spanSec;
-      }
-      if (poseId >= 0) {
-        this.beginAttack(f, poseId);
-      } else {
-        f.attack = -1;
-        f.attackT = 0;
-        f.hit = false;
-        f.contactClampDist = null;
-        if (f === this.fighters[0]) this.setMpMoveLabel(vm.name, 1.4);
-        this.audio.playSfx('dash', this.settings.soundEnabled);
-      }
-      return true;
-    }
-
-    if (vm.routeTravelH && !vm.retreatThenReturn) {
-      const spanSec = Math.max(0.08, Math.max(startupF, 4) / 60);
-      f.v1TravelRemainingPx = vm.routeTravelH * STAGE_H;
-      f.v1TravelSpeedPx = (vm.routeTravelH * STAGE_H) / spanSec;
-    }
-
-    if (vm.launchSpec) {
-      f.y = Math.max(1, f.y);
-      f.vy = capAirLaunchVy(
-        f.y,
-        Math.sqrt(2 * GRAVITY * Math.max(22, vm.launchSpec.peakH * STAGE_H)),
-        MAX_AIR_APEX_Y
-      );
-      const flightSec = Math.max(0.24, (2 * f.vy) / GRAVITY);
-      f.vx = f.face * ((vm.launchSpec.driftH * STAGE_H) / flightSec);
-      f.airDash = true;
-    } else if (vm.airborneSpec) {
-      if (inAir || vm.airborneSpec.takeoffF <= 0) {
-        const peakPx = Math.max(22, vm.airborneSpec.peakH * STAGE_H * (inAir ? 0.62 : 1));
-        f.y = Math.max(1, f.y);
-        f.vy = capAirLaunchVy(f.y, Math.sqrt(2 * GRAVITY * peakPx), MAX_AIR_APEX_Y);
-        const flightSec = Math.max(0.22, vm.airborneSpec.flightF / 60);
-        f.vx = f.face * ((vm.airborneSpec.forwardH * STAGE_H) / flightSec);
-        if (poseId === 13) f.aerialDrive = 0.42;
-      }
-    }
-
-    if (poseId >= 0) {
-      this.beginAttack(f, poseId);
-      if (f === this.fighters[0]) {
-        this.setMpMoveLabel(vm.name, 1.8);
-      }
+    f.craneMoveId = craneId;
+    this.beginAttack(f, poseId);
+    if (f === this.fighters[0]) {
+      this.setMpMoveLabel(overrideLabel ?? cm.name, 1.8);
     }
     return true;
   }
 
-  private tryV1Action(
-    f: Fighter,
-    button: AttackButton,
-    iv: Vec2,
-    relDir: RelativeDirection,
-    isSweepShortcut = false
-  ): boolean {
-    if (!this.running || this.koTime > 0 || f.hp <= 0 || f.throwCapturedByUid >= 0) return false;
-
-    const fid = fighterIdFromStyle(f.style);
-    const effectiveDir: RelativeDirection = isSweepShortcut ? 'down-forward' : relDir;
-    const effectiveBtn: AttackButton = isSweepShortcut ? 'kick' : button;
-
-    // Guard counter breakout for human player
-    const canGuardCounter =
-      f === this.fighters[0] &&
-      !this.watch &&
-      (f.guard || (f.reaction === 'stagger' && f.stun <= 0.16 && f.guardRecoil > 0));
-    if (f.stun > 0 && !canGuardCounter) return false;
-    if (canGuardCounter) {
-      const brokeOutOfGuard = f.guard;
-      const realGuardCounter = f.guardRecoil > 0.08 || f.parry > 0;
-      f.stun = 0;
-      f.guard = false;
-      f.reaction = '';
-      f.guardCd = 0.25;
-      f.guardRecoil = 0;
-      if (realGuardCounter) {
-        f.invulnerable = Math.max(f.invulnerable, 0.16);
-        if (brokeOutOfGuard) {
-          f.meter = Math.min(100, f.meter + 5);
-          this.rings.push({
-            x: f.x + f.face * 24,
-            y: FLOOR_Y - f.y - 88,
-            life: 0.24,
-            maxLife: 0.24,
-            heavy: true,
-            color: '#f3cf80',
-            angle: 0,
-          });
-          this.spawnBurst(f.x + f.face * 26, FLOOR_Y - f.y - 88, '#f3cf80', 12);
-          this.announce('Guard Counter!', 1.0);
-        }
-      }
-    }
-
-    if (f.guard && f === this.fighters[0]) f.guard = false;
-    if (f.evade !== '') return false;
-
-    // 1. Active dash / attack chain routes
-    const activeVm = this.getV1Move(f);
-    if (activeVm) {
-      if (activeVm.category === 'dash') {
-        const dashElapsedF = (f.dashTotal - f.dash) * 60;
-        if (effectiveBtn === 'punch' || effectiveBtn === 'kick') {
-          // Check dashLate route edge within travelRangeF
-          const lateEdge = resolveChainEdge(activeVm.id, effectiveBtn, effectiveDir, f.v1RouteContext)
-            ?? resolveChainEdge(activeVm.id, effectiveBtn, 'neutral', f.v1RouteContext);
-          if (lateEdge && lateEdge.condition === 'dashLate') {
-            const [minF, maxF] = lateEdge.travelRangeF ?? [0, 999];
-            if (dashElapsedF >= minF && dashElapsedF <= maxF + 3) {
-              const nextVm = V1_MOVES[resolveCanonicalMoveId(lateEdge.to)];
-              if (nextVm) {
-                f.dash = 0;
-                return this.beginV1Move(
-                  f,
-                  nextVm,
-                  lateEdge.nextRouteContext ?? '',
-                  Boolean(lateEdge.terminal),
-                  lateEdge.limbVariant ?? ''
-                );
-              }
-            }
-          }
-          // Immediate dash attack starter fallback if pressing forward during dash
-          if (f.dashDir * f.face > 0) {
-            const dashStarter =
-              resolveStarterMove(fid, effectiveBtn, effectiveDir, 'dash') ??
-              resolveStarterMove(fid, effectiveBtn, 'neutral', 'dash');
-            if (dashStarter && dashElapsedF >= 4) {
-              f.dash = 0;
-              return this.beginV1Move(f, dashStarter);
-            }
-          }
-        }
-        return false;
-      }
-
-      // Active attack move: check chain edges during recovery!
-      if (f.attack >= 0) {
-        if (f.v1TerminalChain) return false;
-        const startupF = getMoveStartupFrames(activeVm, f.v1AirStarted);
-        const activeF = getMoveActiveFrames(activeVm, f.v1AirStarted);
-        const recStartF = activeVm.hits.length > 1 && f.v1GroupFailed ? f.v1GroupFailedAtF : startupF + activeF;
-        const recElapsedF = f.attackT * 60 - recStartF;
-        if (recElapsedF < 0) return false;
-
-        const edge =
-          resolveChainEdge(activeVm.id, effectiveBtn, effectiveDir, f.v1RouteContext) ??
-          (effectiveDir !== 'neutral'
-            ? resolveChainEdge(activeVm.id, effectiveBtn, 'neutral', f.v1RouteContext)
-            : null);
-        if (!edge) return false;
-        if (recElapsedF < edge.minRecoveryF) return false;
-
-        const canEdgeFire =
-          edge.condition === 'hit'
-            ? f.v1LastHitConnected && !f.v1LastHitBlocked
-            : edge.condition === 'sweepFall'
-            ? f.sweepTokenTimer > 0 && f.sweepTokenTargetUid >= 0
-            : edge.condition === 'landingHit'
-            ? f.y <= 4 && f.v1LandingConfirm && f.v1LandingTimer > 0
-            : false;
-        if (!canEdgeFire) return false;
-
-        const targetVm = V1_MOVES[resolveCanonicalMoveId(edge.to)];
-        if (!targetVm) return false;
-        captureTransitionFrom(f, resolvePose(f, this.phase), 0.05);
-        return this.beginV1Move(
-          f,
-          targetVm,
-          edge.nextRouteContext ?? '',
-          Boolean(edge.terminal),
-          edge.limbVariant ?? ''
-        );
-      }
-    }
-
-    if (f.attack >= 0 || f.cooldown > 0 || f.dash > 0) return false;
-
-    // 2. Post-sweep token follow-up (e.g., M24, C31, T22, SH22 after sweep finishes recovery)
-    if (f.sweepTokenTimer > 0 && f.sweepTokenFromId && f.sweepTokenTargetUid >= 0) {
-      const sweepEdge =
-        resolveChainEdge(f.sweepTokenFromId, effectiveBtn, effectiveDir, '') ??
-        resolveChainEdge(f.sweepTokenFromId, effectiveBtn, 'neutral', '');
-      if (sweepEdge && sweepEdge.condition === 'sweepFall') {
-        const sweepFollowVm = V1_MOVES[resolveCanonicalMoveId(sweepEdge.to)];
-        if (sweepFollowVm) {
-          this.faceAttack(f, iv);
-          return this.beginV1Move(
-            f,
-            sweepFollowVm,
-            sweepEdge.nextRouteContext ?? '',
-            Boolean(sweepEdge.terminal),
-            sweepEdge.limbVariant ?? ''
-          );
-        }
-      }
-    }
-
-    // 3. Post-landing confirmed follow-up (e.g., C08->C05, C17->C01, C16->C26A, T17->T01, SH19->SH01)
-    if (f.y <= 4 && f.v1LandingConfirm && f.v1LandingTimer > 0 && f.v1LandingMoveId) {
-      const landEdge =
-        resolveChainEdge(f.v1LandingMoveId, effectiveBtn, effectiveDir, '') ??
-        resolveChainEdge(f.v1LandingMoveId, effectiveBtn, 'neutral', '');
-      if (landEdge && landEdge.condition === 'landingHit') {
-        if (f.v1RecoveryElapsedF >= landEdge.minRecoveryF) {
-          const landVm = V1_MOVES[resolveCanonicalMoveId(landEdge.to)];
-          if (landVm) {
-            this.faceAttack(f, iv);
-            return this.beginV1Move(
-              f,
-              landVm,
-              landEdge.nextRouteContext ?? '',
-              Boolean(landEdge.terminal),
-              landEdge.limbVariant ?? ''
-            );
-          }
-        }
-        return false;
-      }
-    }
-
-    // 4. Contextual confirmed chain window right after attack ends (human button timing slack)
-    if (
-      f.v1ComboWindow > 0 &&
-      f.v1LastHitMoveId &&
-      f.v1LastHitConnected &&
-      !f.v1LastHitBlocked &&
-      !f.v1TerminalChain
-    ) {
-      const postEdge = resolveChainEdge(f.v1LastHitMoveId, effectiveBtn, effectiveDir, f.v1RouteContext);
-      if (postEdge && postEdge.condition === 'hit') {
-        const postVm = V1_MOVES[resolveCanonicalMoveId(postEdge.to)];
-        if (postVm) {
-          if (effectiveDir !== 'back') this.faceAttack(f, iv);
-          return this.beginV1Move(
-            f,
-            postVm,
-            postEdge.nextRouteContext ?? '',
-            Boolean(postEdge.terminal),
-            postEdge.limbVariant ?? ''
-          );
-        }
-      }
-    }
-
-    // 5. Mid-air attack starters (when airborne & pressing Punch/Kick)
-    if (f.y > 12 && (effectiveBtn === 'punch' || effectiveBtn === 'kick')) {
-      this.faceAttack(f, iv);
-      const airStarter = resolveStarterMove(fid, effectiveBtn, 'up-forward');
-      if (airStarter) return this.beginV1Move(f, airStarter);
-      return false;
-    }
-
-    // 6. Standard Starters (Punch / Kick / Dash / Special)
-    if (effectiveBtn === 'special') {
-      const spDir = this.resolveSpecialDirection(fid, effectiveDir);
-      const spVm = resolveStarterMove(fid, 'special', spDir);
-      if (!spVm) return false;
-      if (spDir !== 'back') {
-        this.faceAttack(f, spDir === 'forward' || spDir === 'up-forward' || spDir === 'down-forward' ? iv : { x: 0, y: 0 });
-      }
-      return this.beginV1Move(f, spVm);
-    }
-
-    if (effectiveBtn === 'dash') {
-      const dashVm =
-        resolveStarterMove(fid, 'dash', effectiveDir) ??
-        resolveStarterMove(
-          fid,
-          'dash',
-          effectiveDir === 'up-back' || effectiveDir === 'down-back' ? 'back' : 'neutral'
-        );
-      if (!dashVm) return false;
-      return this.beginV1Move(f, dashVm);
-    }
-
-    const starter = resolveStarterMove(fid, effectiveBtn, effectiveDir);
-    if (!starter) return false;
-    if (effectiveDir !== 'back') {
-      const faceVec =
-        effectiveDir === 'forward' || effectiveDir === 'up-forward' || effectiveDir === 'down-forward'
-          ? iv
-          : { x: 0, y: 0 };
-      this.faceAttack(f, faceVec);
-    }
-    return this.beginV1Move(f, starter);
-  }
-
-  private performV1Action(f: Fighter, kind: string, bufferedDir: Vec2 | null = null): void {
+  private performCraneAction(f: Fighter, kind: string, bufferedDir: Vec2 | null = null): void {
     const iv =
       bufferedDir ?? (f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 });
     const relDir = this.resolveRelativeDirection(iv, f.face);
 
     if (kind === 'jump') {
-      if (f.stun > 0 || f.attack >= 0 || f.evade !== '' || f.hp <= 0) return;
       f.crouching = false;
       if (f.y > 1 && (f.x < LEFT_EDGE + 27 || f.x > RIGHT_EDGE - 27) && f.wallCd <= 0) {
         f.vx = f.x < LEFT_EDGE + 27 ? 460 : -460;
@@ -1764,9 +1332,8 @@ export class WuxiaEngine {
       }
       if (f.y < 1 && !f.guard) {
         f.y = 1;
-        f.vy = 520 * (f.style === 1 ? 1.12 : 1.0);
+        f.vy = 520 * 1.15;
         f.airDash = false;
-        f.v1UsedAirAction = false;
         if (f.x < LEFT_EDGE + 15 || f.x > RIGHT_EDGE - 15) {
           f.vx = f.x < LEFT_EDGE + 15 ? 430 : -430;
           f.dash = 0.12;
@@ -1777,28 +1344,463 @@ export class WuxiaEngine {
       return;
     }
 
-    const button = this.mapKindToV1Button(kind);
-    if (!button) return;
-    const isSweepShortcut = kind === 'Sweep';
+    if (kind === 'Dash' || kind === 'BurstDash') {
+      if (f.attack >= 0 || f.cooldown > 0) return;
+      if (relDir === 'up' || relDir === 'down') {
+        this.triggerCraneEvade(f, 'sidestep', 0);
+        return;
+      }
+      if (relDir === 'up-back') {
+        this.triggerCraneEvade(f, 'backflip', -1);
+        return;
+      }
+      if (relDir === 'down-forward') {
+        this.triggerCraneEvade(f, 'rollForward', 1);
+        return;
+      }
+      if (relDir === 'down-back') {
+        this.triggerCraneEvade(f, 'rollBack', -1);
+        return;
+      }
+      const dashKind = relDir === 'back' ? 'C35' : 'C32';
+      const cd = f.specialCooldowns[dashKind] ?? 0;
+      if (f.dashCd > 0 || cd > 0 || f.energy < 7) return;
+      captureTransitionFrom(f, resolvePose(f, this.phase), 0.05);
+      const dir = relDir === 'back' ? -f.face : f.face;
+      f.crouching = false;
+      f.energy -= 7;
+      f.dashDir = dir;
+      f.dash = relDir === 'back' ? 0.19 : 0.175;
+      f.dashTotal = f.dash;
+      f.dashCd = 0.42;
+      f.specialCooldowns[dashKind] = relDir === 'back' ? 0.45 : 0.42;
+      f.vx = dir * (relDir === 'back' ? 610 : 680);
+      if (f.y > 1) {
+        if (f.airDash) return;
+        f.airDash = true;
+        f.vy = capAirLaunchVy(f.y, Math.max(f.vy, 30), MAX_AIR_APEX_Y);
+      }
+      if (f === this.fighters[0]) {
+        this.setMpMoveLabel(relDir === 'back' ? 'Feather Retreat' : 'Feather Dash', 1.2);
+      }
+      this.audio.playSfx('dash', this.settings.soundEnabled);
+      return;
+    }
 
-    if (!this.tryV1Action(f, button, iv, relDir, isSweepShortcut)) {
-      // Buffer latest action for 6 frames (does not decay while freeze > 0)
-      f.bufferedInput = {
-        kind: isSweepShortcut ? 'Sweep' : button,
-        dir: { ...iv },
-        relDir: isSweepShortcut ? 'down-forward' : relDir,
-        ttlF: 6,
-      };
-    } else {
-      f.bufferedInput = null;
+    if (kind === 'Special' || kind === 'Super1' || kind === 'Super2') {
+      if (f.attack >= 0 || f.cooldown > 0 || f.evade !== '') return;
+
+      // Neutral Special (alone, no direction) triggers C45 Thousand Feather Dance Ultimate
+      if (relDir === 'neutral' && kind === 'Special') {
+        if (f.meter < 99.9) {
+          if (f === this.fighters[0]) {
+            this.announce(`Ultimate charging (${Math.floor(f.meter)}%)`, 1.1);
+          }
+          return;
+        }
+        const target = this.nearestEnemy(f, f.face);
+        if (!target || target.hp <= 0 || Math.abs(target.x - f.x) > 210) {
+          if (f === this.fighters[0]) {
+            this.announce('Move closer for Thousand Feather Dance', 1.1);
+          }
+          return;
+        }
+        this.faceAttack(f, { x: 0, y: 0 });
+        f.crouching = false;
+        f.meter = 0;
+        f.specialKind = 0;
+        f.specialTarget = target.uid;
+        f.specialConfirmed = false;
+        f.specialCrossed = false;
+        f.crossTime = 0;
+        f.specialCharge = 0;
+        f.focus = 5.0;
+        f.craneMoveId = 'C45';
+        this.waves.push({
+          x: f.x,
+          y: FLOOR_Y - 65,
+          life: 0.65,
+          maxLife: 0.65,
+          color: f.rimColor,
+        });
+        this.spawnBurst(f.x, FLOOR_Y - 70, f.rimColor, 24);
+        f.specialStage = 0;
+        f.guard = false;
+        f.queue = '';
+        f.pendingActions = [];
+        f.attackFacing = f.face;
+        this.startSpecialHit(f);
+        this.audio.playSfx('power', this.settings.soundEnabled);
+        return;
+      }
+
+      // Direction + Special (C39–C44) — consumes stamina + short cooldown, never Ultimate meter
+      if (relDir === 'forward') {
+        const cd = f.specialCooldowns['C39'] ?? 0;
+        const cm = CRANE_MOVE_MAP['C39'];
+        if (cd > 0) {
+          if (f === this.fighters[0]) this.announce(`${cm.name} recharging (${cd.toFixed(1)}s)`, 1.0);
+          return;
+        }
+        if (f.energy < cm.energyCost) {
+          if (f === this.fighters[0]) this.announce('Recover stamina before using Silken Tempest', 1.0);
+          return;
+        }
+        this.faceAttack(f, iv);
+        f.crouching = false;
+        f.energy -= cm.energyCost;
+        f.specialCooldowns['C39'] = cm.cooldownSec ?? 2.6;
+        f.specialKind = 1;
+        f.specialTarget = this.nearestEnemy(f, f.face).uid;
+        f.specialConfirmed = false;
+        f.specialCrossed = false;
+        f.crossTime = 0;
+        f.specialCharge = 0;
+        f.focus = 2.0;
+        f.craneMoveId = 'C39';
+        f.specialStage = 0;
+        f.guard = false;
+        f.queue = '';
+        f.pendingActions = [];
+        f.attackFacing = f.face;
+        this.startSpecialHit(f);
+        this.audio.playSfx('power', this.settings.soundEnabled, 0.7);
+        return;
+      }
+
+      const faceVec =
+        relDir === 'up-forward' || relDir === 'down-forward'
+          ? iv
+          : { x: 0, y: 0 };
+      this.faceAttack(f, faceVec);
+      f.crouching = false;
+      if (relDir === 'up') {
+        if (f.y > 24 && f.airDash) return;
+        if (this.beginCraneMove(f, 'C40')) {
+          if (f.y > 24) f.airDash = true;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, 395, MAX_AIR_APEX_Y);
+          f.vx = f.face * 130;
+          this.audio.playSfx('jump', this.settings.soundEnabled, 0.7);
+        }
+        return;
+      }
+      if (relDir === 'down' || relDir === 'down-forward') {
+        if (this.beginCraneMove(f, 'C41')) {
+          f.crouching = true;
+          f.vx = f.face * 420;
+        }
+        return;
+      }
+      if (relDir === 'back' || relDir === 'up-back') {
+        if (this.beginCraneMove(f, 'C42')) {
+          f.counterActive = 0.39;
+          f.counterTriggered = false;
+        }
+        return;
+      }
+      if (relDir === 'up-forward') {
+        if (f.y > 24 && f.airDash) return;
+        if (this.beginCraneMove(f, 'C43')) {
+          const fromGround = f.y <= 24;
+          f.airDash = true;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, fromGround ? 405 : Math.max(f.vy, 160), MAX_AIR_APEX_Y);
+          f.aerialDrive = fromGround ? 0.44 : 0.28;
+          f.vx = f.face * 560;
+          this.audio.playSfx('jump', this.settings.soundEnabled, 0.8);
+        }
+        return;
+      }
+      if (relDir === 'down-back') {
+        if (f.y > 24 && f.airDash) return;
+        if (this.beginCraneMove(f, 'C44')) {
+          if (f.y > 24) f.airDash = true;
+          f.vx = -f.face * 340;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, 210, MAX_AIR_APEX_Y);
+          this.audio.playSfx('dash', this.settings.soundEnabled, 0.65);
+        }
+        return;
+      }
+      return;
+    }
+
+    if (f.guard && f === this.fighters[0]) {
+      f.guard = false;
+    }
+
+    // Immediate Dash-Attack cancels for C33 Wingstep Jab and C34 Crane Dash Kick
+    if (f.dash > 0 && f.dashDir * f.face > 0 && f.attack < 0 && f.stun <= 0) {
+      if (kind === 'Punch') {
+        f.dash = 0;
+        f.vx = f.face * 310;
+        this.beginCraneMove(f, 'C33');
+        return;
+      }
+      if (kind === 'Kick') {
+        f.dash = 0;
+        f.vx = f.face * 420;
+        this.beginCraneMove(f, 'C34');
+        return;
+      }
+    }
+
+    // Queue next move (max 1 queued follow-up for crisp responsiveness without mushy spam)
+    if (f.attack >= 0 || f.cooldown > 0) {
+      if (f.queue === '') {
+        f.queue = kind;
+        f.queuedDirection = iv;
+      }
+      return;
+    }
+
+    if (kind === 'Punch') {
+      if (relDir !== 'back') {
+        const pFaceVec =
+          relDir === 'forward' || relDir === 'up-forward' || relDir === 'down-forward'
+            ? iv
+            : { x: 0, y: 0 };
+        this.faceAttack(f, pFaceVec);
+      }
+
+      // Contextual confirmed-hit follow-ups
+      if (f.craneComboWindow > 0 && f.craneLastHitConnected) {
+        if (f.craneLastHitMoveId === 'C17' && relDir === 'neutral') {
+          this.beginCraneMove(f, 'C28');
+          return;
+        }
+        if (f.craneLastHitMoveId === 'C04' && relDir === 'neutral') {
+          this.beginCraneMove(f, 'C22');
+          return;
+        }
+        if (f.craneLastHitMoveId === 'C07' && relDir === 'forward') {
+          this.beginCraneMove(f, 'C23');
+          return;
+        }
+        if (f.craneLastHitMoveId === 'C08' && relDir === 'up') {
+          this.beginCraneMove(f, 'C24');
+          return;
+        }
+      }
+
+      if (relDir === 'up') {
+        const isAssailing =
+          f.craneComboWindow > 0 &&
+          (f.craneLastHitMoveId === 'C01' || f.craneLastHitMoveId === 'C02');
+        this.beginCraneMove(f, 'C05', undefined, isAssailing ? 'Twin Wing Assault' : undefined);
+        return;
+      }
+      if (relDir === 'forward') {
+        this.beginCraneMove(f, 'C04');
+        return;
+      }
+      if (relDir === 'down' || relDir === 'down-forward' || relDir === 'down-back') {
+        f.crouching = true;
+        this.beginCraneMove(f, 'C06');
+        return;
+      }
+      if (relDir === 'back') {
+        this.beginCraneMove(f, 'C07');
+        return;
+      }
+      if (relDir === 'up-forward') {
+        if (f.y > 24 && f.airDash) {
+          this.beginCraneMove(f, 'C01');
+          return;
+        }
+        if (this.beginCraneMove(f, 'C08')) {
+          const fromGround = f.y <= 24;
+          if (!fromGround) f.airDash = true;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, fromGround ? 380 : Math.max(f.vy, 140), MAX_AIR_APEX_Y);
+          f.vx = f.face * 300;
+        }
+        return;
+      }
+      if (relDir === 'up-back') {
+        if (f.y > 24 && f.airDash) {
+          this.beginCraneMove(f, 'C07');
+          return;
+        }
+        if (this.beginCraneMove(f, 'C09')) {
+          if (f.y > 24) f.airDash = true;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, f.y <= 24 ? 230 : Math.max(f.vy, 110), MAX_AIR_APEX_Y);
+          f.vx = -f.face * 240;
+        }
+        return;
+      }
+
+      // Neutral 3-hit Punch String: C01 -> C02 -> C03
+      const step = f.indices[0] % 3;
+      const cid = step === 0 ? 'C01' : step === 1 ? 'C02' : 'C03';
+      f.indices[0] = (f.indices[0] + 1) % 3;
+      f.comboChainTimer = 0.85;
+      this.beginCraneMove(f, cid, undefined, step === 2 ? 'Feather Rush · Hook' : undefined);
+      return;
+    }
+
+    if (kind === 'Kick' || kind === 'Sweep') {
+      const effectiveDir = kind === 'Sweep' ? 'down-forward' : relDir;
+      if (effectiveDir !== 'back') {
+        const kFaceVec =
+          effectiveDir === 'forward' || effectiveDir === 'up-forward' || effectiveDir === 'down-forward'
+            ? iv
+            : { x: 0, y: 0 };
+        this.faceAttack(f, kFaceVec);
+      }
+
+      // Contextual follow-ups
+      if (f.craneComboWindow > 0 && f.craneLastHitConnected) {
+        if (
+          (f.craneLastHitMoveId === 'C18' || f.craneLastHitMoveId === 'C30') &&
+          effectiveDir === 'up'
+        ) {
+          if (this.beginCraneMove(f, 'C31')) {
+            f.y = Math.max(1, f.y);
+            f.vy = capAirLaunchVy(f.y, 320, MAX_AIR_APEX_Y);
+            f.vx = f.face * 190;
+          }
+          return;
+        }
+        if (f.craneLastHitMoveId === 'C16' && effectiveDir === 'forward') {
+          if (this.beginCraneMove(f, 'C29')) {
+            f.vx = f.face * 220;
+          }
+          return;
+        }
+      }
+
+      if (effectiveDir === 'up') {
+        this.beginCraneMove(f, 'C13');
+        return;
+      }
+      if (effectiveDir === 'down') {
+        this.beginCraneMove(f, 'C14');
+        return;
+      }
+      if (effectiveDir === 'back') {
+        this.beginCraneMove(f, 'C15');
+        return;
+      }
+      if (effectiveDir === 'up-back') {
+        if (this.beginCraneMove(f, 'C16')) {
+          f.vx = -f.face * 180;
+        }
+        return;
+      }
+      if (effectiveDir === 'up-forward') {
+        if (f.y > 24 && f.airDash) {
+          this.beginCraneMove(f, 'C10');
+          return;
+        }
+        if (this.beginCraneMove(f, 'C17')) {
+          const fromGround = f.y <= 24;
+          f.airDash = true;
+          f.y = Math.max(1, f.y);
+          f.vy = capAirLaunchVy(f.y, fromGround ? 395 : Math.max(f.vy, 150), MAX_AIR_APEX_Y);
+          f.aerialDrive = fromGround ? 0.44 : 0.28;
+          f.vx = f.face * 520;
+        }
+        return;
+      }
+      if (effectiveDir === 'down-forward') {
+        if (f.sweepCd > 0) {
+          if (f === this.fighters[0]) this.announce('Sweep recharging', 0.9);
+          return;
+        }
+        f.crouching = true;
+        this.beginCraneMove(f, 'C18');
+        return;
+      }
+      if (effectiveDir === 'down-back') {
+        f.crouching = true;
+        this.beginCraneMove(f, 'C19');
+        return;
+      }
+      if (effectiveDir === 'forward') {
+        const wingStep =
+          f.craneComboWindow > 0 && f.craneLastHitMoveId === 'C10' ? 'C11' : 'C10';
+        if (
+          this.beginCraneMove(
+            f,
+            wingStep,
+            undefined,
+            wingStep === 'C11' ? 'Wingstep Combo' : undefined
+          )
+        ) {
+          f.vx = f.face * 220;
+        }
+        return;
+      }
+
+      // Neutral 3-hit Kick String: C10 -> C11 -> C12
+      const kStep = f.indices[1] % 3;
+      const kCid = kStep === 0 ? 'C10' : kStep === 1 ? 'C11' : 'C12';
+      f.indices[1] = (f.indices[1] + 1) % 3;
+      f.comboChainTimer = 0.85;
+      this.beginCraneMove(f, kCid, undefined, kStep === 2 ? 'Crane Dance · Crescent' : undefined);
     }
   }
 
   private performAction(f: Fighter, kind: string, bufferedDir: Vec2 | null = null): void {
     if (!this.running || this.koTime > 0 || f.specialStage >= 0 || f.hp <= 0) return;
 
-    if (this.isV1Controlled(f)) {
-      this.performV1Action(f, kind, bufferedDir);
+    // Allow MP to break out of active guard or light block-stagger to throw back punches/counters
+    const canGuardCounter =
+      f === this.fighters[0] &&
+      (f.guard || (f.reaction === 'stagger' && f.stun <= 0.16 && f.guardRecoil > 0)) &&
+      kind !== 'jump';
+    if (f.stun > 0 && !canGuardCounter) return;
+    const brokeOutOfGuard = canGuardCounter && f.guard;
+    const realGuardCounter = canGuardCounter && (f.guardRecoil > 0.08 || f.parry > 0);
+    if (canGuardCounter) {
+      f.stun = 0;
+      f.guard = false;
+      f.reaction = '';
+      f.guardCd = 0.25;
+      f.guardRecoil = 0;
+      if (realGuardCounter) {
+        f.invulnerable = Math.max(f.invulnerable, 0.16);
+        if (brokeOutOfGuard) {
+          f.meter = Math.min(100, f.meter + 5);
+          this.rings.push(
+            {
+              x: f.x + f.face * 24,
+              y: FLOOR_Y - f.y - 88,
+              life: 0.24,
+              maxLife: 0.24,
+              heavy: true,
+              color: '#f3cf80',
+              angle: 0,
+            },
+            {
+              x: f.x + f.face * 24,
+              y: FLOOR_Y - f.y - 88,
+              life: 0.18,
+              maxLife: 0.18,
+              heavy: false,
+              color: '#ffffff',
+              angle: 0.4,
+            }
+          );
+          this.spawnBurst(f.x + f.face * 26, FLOOR_Y - f.y - 88, '#f3cf80', 12);
+          for (const rival of this.fighters.slice(1)) {
+            if (rival.hp > 0 && Math.abs(rival.x - f.x) < 128 && rival.specialStage < 0) {
+              const pushSign = Math.sign(rival.x - f.x) || f.face;
+              rival.vx = pushSign * 210;
+              rival.stun = Math.max(rival.stun, 0.14);
+            }
+          }
+          this.announce('Guard Counter!', 1.1);
+          this.setMpMoveLabel('Guard Counter!', 1.5);
+        }
+      }
+    }
+
+    if (this.isCraneControlled(f)) {
+      this.performCraneAction(f, kind, bufferedDir);
       return;
     }
 
@@ -1807,10 +1809,127 @@ export class WuxiaEngine {
       return;
     }
 
-    if (f.stun > 0) return;
+    if (kind === 'Dash' || kind === 'BurstDash') {
+      if ((f.dashCd <= 0 || (kind === 'BurstDash' && f.dashCd > 0.32)) && f.energy >= 10) {
+        const burstDash = kind === 'BurstDash';
+        captureTransitionFrom(f, resolvePose(f, this.phase), 0.06);
+        let dir = f.face;
+        const iv = this.inputVector();
+        if (f === this.fighters[0] && Math.abs(iv.x) > 0.25) {
+          dir = Math.sign(iv.x);
+        }
+        f.dashDir = dir;
+        f.dash = burstDash ? 0.3 : 0.18;
+        f.dashCd = burstDash ? 0.85 : 0.65;
+        f.energy -= f.style === 3 ? 8 : 10;
+        f.vx = dir * 670;
+        if (f.y > 1) {
+          if (f.airDash) return;
+          const aim = f === this.fighters[0] ? iv : { x: dir, y: 0 };
+          f.vy = Math.abs(aim.y) > 0.3
+            ? capAirLaunchVy(f.y, -aim.y * 280, MAX_AIR_APEX_Y)
+            : capAirLaunchVy(f.y, Math.max(f.vy, 30), MAX_AIR_APEX_Y);
+          f.airDash = true;
+        } else if (dir * f.face < 0) {
+          const aim = f === this.fighters[0] ? iv : { x: 0, y: 0 };
+          f.evade = aim.y < -0.4 ? 'backflip' : '';
+          f.evadeT = 0;
+          f.invulnerable = 0.16;
+          f.dash = 0.28;
+          if (f.evade === 'backflip') {
+            f.y = 1;
+            f.vy = 440;
+          }
+        }
+        f.dashTotal = f.dash;
+        if (f.y <= 1 && dir * f.face >= 0) {
+          f.attackFacing = f.face;
+          this.beginAttack(f, 47);
+        }
+        this.audio.playSfx('dash', this.settings.soundEnabled);
+      }
+      return;
+    }
+
+    if (kind === 'jump') {
+      if (f.y > 1 && (f.x < LEFT_EDGE + 27 || f.x > RIGHT_EDGE - 27) && f.wallCd <= 0) {
+        f.vx = f.x < LEFT_EDGE + 27 ? 460 : -460;
+        f.vy = 440;
+        f.wallCd = 0.55;
+        f.dash = 0.16;
+        f.dashDir = Math.sign(f.vx);
+        this.spawnBurst(f.x, FLOOR_Y - f.y - 50, '#c3bdab', 8);
+        return;
+      }
+      if (f.y < 1 && !f.guard) {
+        f.y = 1;
+        f.vy = 520 * (f.style === 1 ? 1.15 : 1.0);
+        f.airDash = false;
+        if (f.x < LEFT_EDGE + 15 || f.x > RIGHT_EDGE - 15) {
+          f.vx = f.x < LEFT_EDGE + 15 ? 430 : -430;
+          f.dash = 0.12;
+          f.dashDir = Math.sign(f.vx);
+        }
+        this.audio.playSfx('jump', this.settings.soundEnabled);
+      }
+      return;
+    }
+
+    if (kind === 'Special' || kind === 'Super1' || kind === 'Super2') {
+      const sk = kind === 'Special' ? 0 : kind === 'Super1' ? 1 : 2;
+      if (
+        f.attack >= 0 ||
+        f.cooldown > 0 ||
+        (sk === 0 && f.meter < 99.9) ||
+        (sk > 0 && !this.canSuper(f, sk))
+      ) {
+        if (f === this.fighters[0]) {
+          this.announce(
+            sk === 0 ? 'Special charging' : `Next super at ${this.nextMilestone(f)} points`
+          );
+        }
+        return;
+      }
+      this.faceAttack(
+        f,
+        f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 }
+      );
+      if (sk === 0) f.meter = 0;
+      else f.milestoneUsed = Math.floor(f.points / 600);
+
+      f.specialKind = sk;
+      f.specialTarget = this.nearestEnemy(f, f.face).uid;
+      f.specialConfirmed = false;
+      f.specialCrossed = false;
+      f.crossTime = 0;
+      f.specialCharge = sk === 1 ? 0.24 : sk === 2 ? 0.12 : 0;
+      if (sk > 0) this.superFlash = sk === 2 ? 0.34 : 0.22;
+      f.focus = 5.0;
+      this.waves.push({
+        x: f.x,
+        y: FLOOR_Y - 65,
+        life: 0.65,
+        maxLife: 0.65,
+        color: f.rimColor,
+      });
+      this.spawnBurst(f.x, FLOOR_Y - 70, f.rimColor, 24);
+      f.specialStage = 0;
+      f.guard = false;
+      f.queue = '';
+      f.pendingActions = [];
+      f.attackFacing = f.face;
+      this.startSpecialHit(f);
+      this.audio.playSfx('power', this.settings.soundEnabled);
+      return;
+    }
+
+    if (f.guard && f === this.fighters[0]) {
+      f.guard = false;
+    }
 
     if (f.attack >= 0 || f.cooldown > 0 || f.airComboStage >= 0 || f.kickChainStage >= 0) {
-      const aim = bufferedDir ?? { x: 0, y: 0 };
+      const aim =
+        bufferedDir ?? (f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 });
       if (f.airComboStage >= 0 || f.kickChainStage >= 0) return;
       if (f.queue === '') {
         f.queue = kind;
@@ -1822,32 +1941,97 @@ export class WuxiaEngine {
     }
 
     let moveId = -1;
-    const dir = bufferedDir ?? { x: 0, y: 0 };
-    this.faceAttack(f, dir);
+    const dir =
+      bufferedDir ?? (f === this.fighters[0] && !this.watch ? this.inputVector() : { x: 0, y: 0 });
+    const isBackKickInput =
+      !this.isSurvivalEnemy(f) &&
+      (kind === 'BackKick' || (kind === 'Kick' && f.y <= 15 && dir.x * f.face < -0.4));
+    if (!isBackKickInput) {
+      this.faceAttack(f, dir);
+    }
 
     const styleCombos = STYLE_BASIC_COMBOS[f.style] ?? STYLE_BASIC_COMBOS[0];
     const punchComboSeq = styleCombos.punch;
     const kickComboSeq = styleCombos.kick;
 
     switch (kind) {
+      case 'Palm':
+        moveId = 7;
+        break;
+      case 'SkyKick':
+        moveId = f.y > 24 && f.airDash ? 9 : 13;
+        break;
+      case 'SweepKick':
+        moveId = 12;
+        break;
+      case 'BackKick':
+        moveId = 18;
+        break;
+      case 'AirLegCombo':
+        if (f.y > 24) return;
+        moveId = 20;
+        break;
+      case 'SpinKick':
+        moveId = 48;
+        break;
+      case 'Smackdown':
+        if (f.y > 15) return;
+        moveId = 59;
+        break;
       case 'Punch':
-        moveId = punchComboSeq[f.indices[0] % punchComboSeq.length];
-        f.indices[0] = (f.indices[0] + 1) % punchComboSeq.length;
-        f.comboChainTimer = 0.85;
+        if (!this.isSurvivalEnemy(f) && dir.y < -0.45) moveId = 6;
+        else if (!this.isSurvivalEnemy(f) && dir.y > 0.45) moveId = 10;
+        else {
+          moveId = punchComboSeq[f.indices[0] % punchComboSeq.length];
+          f.indices[0] = (f.indices[0] + 1) % punchComboSeq.length;
+          f.comboChainTimer = 0.85;
+        }
         break;
       case 'Kick':
-        moveId = kickComboSeq[f.indices[1] % kickComboSeq.length];
-        f.indices[1] = (f.indices[1] + 1) % kickComboSeq.length;
-        f.comboChainTimer = 0.85;
+        if (isBackKickInput) {
+          moveId = 18;
+        } else if (!this.isSurvivalEnemy(f) && dir.y < -0.45 && f.y <= 24) {
+          // Holding Up + Kick from near ground triggers airborne alternating leg combo
+          moveId = 20;
+        } else if (!this.isSurvivalEnemy(f) && dir.y > 0.45 && f.y <= 15) {
+          // Holding Down + Kick (or SpinKick / U / V) triggers 2 body kicks -> 1 alternate kick -> spinning face kick
+          moveId = 48;
+        } else if (!this.isSurvivalEnemy(f) && f.y > 15) {
+          moveId = Math.abs(dir.x) > 0.4 && !f.airDash ? 13 : 9;
+        } else if (!this.isSurvivalEnemy(f) && dir.x * f.face > 0.45) {
+          moveId = 5;
+        } else {
+          moveId = kickComboSeq[f.indices[1] % kickComboSeq.length];
+          f.indices[1] = (f.indices[1] + 1) % kickComboSeq.length;
+          f.comboChainTimer = 0.85;
+        }
         break;
       case 'Sweep':
-        moveId = 8;
+        moveId = f.y > 15 && !this.isSurvivalEnemy(f) ? 9 : 8;
         break;
     }
 
     if (moveId < 0) return;
-    if (moveId === 8) {
-      if (f.sweepCd > 0 || f.meter < 20) return;
+    if (moveId === 8 || moveId === 59) {
+      if (moveId === 8) {
+        if (f.sweepCd > 0) {
+          if (f === this.fighters[0]) this.announce('Sweep recharging');
+          return;
+        }
+        if (f.meter < 20) {
+          if (f === this.fighters[0]) this.announce('Need 20% meter for Sweep');
+          return;
+        }
+      } else if (moveId === 59) {
+        if (f.smackCd > 0) {
+          if (f === this.fighters[0]) this.announce('Smackdown recharging');
+          return;
+        }
+        if (f.meter < 25) {
+          if (f === this.fighters[0]) this.announce('Need 25% meter for Smackdown');
+          return;
+        }
+      }
       const target = this.nearestEnemy(f, f.face);
       if (
         target.reaction === 'fall' ||
@@ -1855,16 +2039,74 @@ export class WuxiaEngine {
         target.throwCapturedByUid >= 0 ||
         (target.y <= 1 && target.knockdown)
       ) {
+        if (f === this.fighters[0]) this.announce('Opponent already downed');
         return;
       }
     }
-    if (f.energy < MOVES[moveId].cost) return;
+    if (f.energy < MOVES[moveId].cost) {
+      if (f === this.fighters[0]) {
+        this.announce('Recover stamina before a heavy attack');
+      }
+      return;
+    }
     f.energy -= MOVES[moveId].cost;
     if (moveId === 8) {
       f.meter = Math.max(0, f.meter - 20);
       f.sweepCd = 4.5;
     }
+    if (moveId === 59) {
+      f.meter = Math.max(0, f.meter - 25);
+      f.smackCd = 3.0;
+      f.throwVictimUid = -1;
+      f.throwDir = f.face;
+      f.queue = '';
+      f.pendingActions = [];
+      const grabTarget = this.nearestEnemy(f, f.face);
+      const grabGap = Math.abs(grabTarget.x - f.x);
+      if (grabGap > 84 && grabGap < 175) {
+        f.vx = f.face * 320;
+      }
+    }
     this.beginAttack(f, moveId);
+    if (moveId === 59 && f === this.fighters[0]) {
+      this.announce('Arm-Whip Smackdown!', 1.5);
+      this.setMpMoveLabel('Arm-Whip Smackdown', 1.8);
+    } else if (moveId === 20) {
+      f.airComboStage = 0;
+      f.airDash = true;
+      f.y = Math.max(1, f.y);
+      f.vy = capAirLaunchVy(f.y, 495, MAX_AIR_APEX_Y);
+      f.vx = f.face * 210;
+      f.queue = '';
+      f.pendingActions = [];
+      if (f === this.fighters[0]) {
+        this.announce('Airborne Alternating Leg Combo!', 1.6);
+        this.setMpMoveLabel('Airborne Leg Combo', 1.8);
+      }
+    } else if (moveId === 48) {
+      f.kickChainStage = 0;
+      f.queue = '';
+      f.pendingActions = [];
+      if (f === this.fighters[0]) {
+        this.announce('4-Kick Spin Combo!', 1.5);
+        this.setMpMoveLabel('4-Kick Spin Combo', 1.8);
+      }
+    } else if (moveId === 13 || moveId === 9) {
+      const needsFaceLift = f.y < 76 && !f.airDash;
+      if (needsFaceLift || moveId === 13) {
+        f.airDash = true;
+        f.y = Math.max(1, f.y);
+        f.vy = capAirLaunchVy(f.y, needsFaceLift ? 385 : Math.max(f.vy, 145), MAX_AIR_APEX_Y);
+        if (moveId === 13) {
+          f.aerialDrive = needsFaceLift ? 0.48 : 0.28;
+          f.vx = f.face * 540;
+          this.announce('Wuxia · Sky-Rider Kick', 1.5);
+          if (f === this.fighters[0]) this.setMpMoveLabel('Sky-Rider Kick', 1.8);
+        } else {
+          f.vx = f.face * Math.max(Math.abs(f.vx), 360);
+        }
+      }
+    }
   }
 
   private beginAttack(f: Fighter, id: number): void {
@@ -1887,8 +2129,8 @@ export class WuxiaEngine {
     f.tipTrail = [];
     f.attackFacing = f.face;
     if (f === this.fighters[0]) {
-      const vm = this.getV1Move(f);
-      const label = f.specialStage >= 0 ? undefined : vm?.name;
+      const cm = this.getCraneMove(f);
+      const label = f.specialStage >= 0 ? undefined : cm?.name;
       this.setMpMoveLabel(label ?? MOVES[id].name, 1.8);
     }
     this.audio.playSfx('whoosh', this.settings.soundEnabled, 0.25);
@@ -2022,118 +2264,222 @@ export class WuxiaEngine {
       return 0;
     }
 
-    return this.aiV1Move(f, other, dt, gap, effDiff);
+    if (this.isCraneControlled(f)) {
+      return this.aiCraneMove(f, other, dt, gap, effDiff);
+    }
+
+    // Single face-level mid-air kick follow-up per jump for Watch AI / non-survival fighters
+    if (
+      f.y > 42 &&
+      f.y < 145 &&
+      !f.airDash &&
+      f.vy < 180 &&
+      f.attack < 0 &&
+      f.stun <= 0 &&
+      f.airComboStage < 0 &&
+      gap < 160 &&
+      other.hp > 0 &&
+      Math.random() < 0.08
+    ) {
+      f.airDash = true;
+      this.performAction(f, 'Kick', { x: 0, y: 0 });
+      return 0;
+    }
+
+    // AI MP (Watch AI / Watch AI Survival) breaks out of blocking persistent attacks to throw back punches
+    if (
+      f === this.fighters[0] &&
+      (f.guard || f.plan === 'guard') &&
+      (f.guardRecoil > 0.15 || (f.stun > 0 && f.stun <= 0.16)) &&
+      gap < 138 &&
+      other.reaction !== 'fall' &&
+      f.attack < 0
+    ) {
+      f.plan = 'approach';
+      this.performAction(f, 'Punch', { x: 0, y: 0 });
+      this.performAction(f, 'Punch', { x: 0, y: 0 });
+      return 0;
+    }
+
+    f.think -= dt;
+    if (f.think <= 0) {
+      f.think =
+        (0.22 + Math.random() * 0.28) / (0.72 + this.settings.aggression + effDiff * 0.21);
+      f.plan = 'approach';
+      if (
+        other.attack >= 0 &&
+        gap < 155 &&
+        f.energy >= 20 &&
+        f.guardLock <= 0 &&
+        f.guardCd <= 0 &&
+        Math.random() < (f === this.fighters[0] ? 0.08 + effDiff * 0.07 : 0.12 + effDiff * 0.12)
+      ) {
+        f.plan = 'guard';
+      } else if (gap < 62 && Math.random() < 0.16) {
+        f.plan = 'retreat';
+      }
+
+      if (
+        gap < 175 &&
+        other.reaction !== 'fall' &&
+        f.plan !== 'guard' &&
+        Math.random() < this.settings.aggression + 0.18
+      ) {
+        this.setGuard(f, false);
+        if (this.canSuper(f, 2) && gap < 165 && Math.random() < 0.2) {
+          this.performAction(f, 'Super2');
+        } else if (this.canSuper(f, 1) && gap < 165 && Math.random() < 0.18) {
+          this.performAction(f, 'Super1');
+        } else if (f.meter >= 100 && gap < 165 && Math.random() < (f.hp < f.maxHp * 0.65 ? 0.24 : 0.14)) {
+          this.performAction(f, 'Special');
+        } else {
+          const behindEnemy = this.fighters.some(
+            (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 125
+          );
+          const canSweep = f.sweepCd <= 0 && f.meter >= 20 && Math.random() < 0.16;
+          if (behindEnemy && Math.random() < 0.45) {
+            this.performAction(f, 'BackKick');
+          } else if (gap > 128 && gap < 175) {
+            const rangedRoll = Math.random();
+            if (rangedRoll < 0.35) {
+              this.performAction(f, 'SkyKick');
+            } else if (rangedRoll < 0.7) {
+              this.performAction(f, 'SweepKick');
+            } else {
+              this.performAction(f, 'Palm');
+            }
+          } else if (
+            gap < 112 &&
+            other.y <= 18 &&
+            f.y <= 5 &&
+            f.smackCd <= 0 &&
+            f.meter >= 25 &&
+            Math.random() < 0.1
+          ) {
+            this.performAction(f, 'Smackdown');
+          } else if (other.guard && effDiff >= 1 && canSweep) {
+            this.performAction(f, 'Sweep');
+          } else if (other.y > 30 && gap < 140) {
+            if (f.y <= 24) {
+              this.performAction(
+                f,
+                Math.random() < 0.45 ? 'AirLegCombo' : Math.random() < 0.6 ? 'Punch' : 'Kick',
+                { x: 0, y: Math.random() < 0.5 ? -1 : 0 }
+              );
+            } else if (!f.airDash) {
+              f.airDash = true;
+              this.performAction(f, 'Kick', { x: 0, y: 0 });
+            }
+          } else {
+            const mixRoll = Math.random();
+            if (mixRoll < 0.52) {
+              // Fluid 2-3 hit punch combinations optionally finishing with Uppercut, Low Body Punch, or Palm Strike
+              const hits = Math.random() < 0.55 ? 3 : 2;
+              for (let k = 0; k < hits; k++) {
+                let aim: Vec2 = { x: 0, y: 0 };
+                if (k === hits - 1) {
+                  const fin = Math.random();
+                  if (fin < 0.24) aim = { x: 0, y: -1 }; // Uppercut (#6)
+                  else if (fin < 0.44) aim = { x: 0, y: 1 }; // Low Body Punch (#10)
+                }
+                this.performAction(f, 'Punch', aim);
+              }
+              if (Math.random() < 0.28) {
+                this.performAction(f, Math.random() < 0.5 ? 'Palm' : 'Kick', { x: f.face, y: 0 });
+              }
+            } else if (mixRoll < 0.84) {
+              // Kick combinations with Side Kick (#5), High Crescent (#12), Sweep (#8), or SpinKick (#48-51)
+              const kRoll = Math.random();
+              if (kRoll < 0.22) {
+                this.performAction(f, 'SpinKick');
+              } else if (kRoll < 0.38) {
+                this.performAction(f, 'AirLegCombo');
+              } else if (kRoll < 0.52) {
+                this.performAction(f, 'SweepKick');
+              } else if (kRoll < 0.68) {
+                this.performAction(f, 'Kick', { x: f.face, y: 0 }); // Side Kick (#5)
+              } else if (canSweep && kRoll < 0.8) {
+                this.performAction(f, 'Sweep');
+              } else {
+                const kHits = Math.random() < 0.5 ? 4 : Math.random() < 0.65 ? 3 : 2;
+                for (let k = 0; k < kHits; k++) {
+                  this.performAction(f, 'Kick', { x: 0, y: 0 });
+                }
+              }
+            } else {
+              // Signature Palm or Uppercut launcher into follow-up
+              if (Math.random() < 0.5) {
+                this.performAction(f, 'Punch', { x: 0, y: -1 });
+                this.performAction(f, 'AirLegCombo');
+              } else {
+                this.performAction(f, 'Palm');
+              }
+            }
+          }
+        }
+      }
+
+      if (gap > 215 && gap < 440 && other.reaction !== 'fall' && f.chargeCd <= 0 && Math.random() < 0.3) {
+        this.performAction(f, 'Dash');
+        f.chargeCd = 3.5;
+      }
+      if (gap > 130 && gap < 220 && Math.random() < 0.08) {
+        this.performAction(f, 'jump');
+      }
+    }
+
+    this.setGuard(f, f.plan === 'guard');
+    if (f.plan === 'guard') return 0;
+    if (f.plan === 'retreat') return -f.face;
+    if (gap > preferredGap + 14) return f.face;
+    if (gap < preferredGap - 30) return -f.face * 0.65;
+    return 0;
   }
 
-  private aiV1Move(
+  private aiCraneMove(
     f: Fighter,
     other: Fighter,
     dt: number,
     gap: number,
     effDiff: number
   ): number {
-    const fid = fighterIdFromStyle(f.style);
-    const preferredGap = fid === 'mountain' ? 106 : fid === 'crane' ? 116 : fid === 'tiger' ? 96 : 112;
+    const preferredGap = 114;
 
-    // 1. Confirmed sweep token follow-ups (M24, C31, T22, SH22)
-    if (f.sweepTokenTimer > 0 && f.sweepTokenTargetUid >= 0 && gap < 175) {
-      const followDir: Vec2 =
-        fid === 'mountain' || fid === 'crane'
-          ? { x: 0, y: -1 }
-          : fid === 'tiger'
-          ? { x: f.face, y: 0 }
-          : { x: -f.face, y: 0 };
-      const followBtn = fid === 'mountain' || fid === 'crane' ? 'Kick' : 'Punch';
-      if (
-        this.tryV1Action(
-          f,
-          followBtn.toLowerCase() as AttackButton,
-          followDir,
-          this.resolveRelativeDirection(followDir, f.face)
-        )
-      ) {
-        return 0;
-      }
-    }
-
-    // 2. Confirmed landing follow-ups (C08->C05, C17->C01, C16->C26A, T17->T01, SH19->SH01)
-    if (f.y <= 4 && f.v1LandingConfirm && f.v1LandingTimer > 0 && f.attack < 0 && gap < 165) {
-      const landAim: Vec2 =
-        f.v1LandingMoveId === 'C08'
-          ? { x: 0, y: -1 }
-          : f.v1LandingMoveId === 'C16'
-          ? { x: f.face, y: 0 }
-          : { x: 0, y: 0 };
-      const landBtn: AttackButton = f.v1LandingMoveId === 'C16' ? 'kick' : 'punch';
-      if (this.tryV1Action(f, landBtn, landAim, this.resolveRelativeDirection(landAim, f.face))) {
-        return 0;
-      }
-    }
-
-    // 3. Fluid hit-confirmed route chaining inside active recovery or post-hit combo window
-    const activeVm = this.getV1Move(f);
+    // Follow up confirmed sweep hit cleanly with Rising Feather Kick (C31)
     if (
-      activeVm &&
-      !f.v1TerminalChain &&
-      f.v1LastHitConnected &&
-      !f.v1LastHitBlocked &&
-      other.hp > 0 &&
-      other.reaction !== 'fall' &&
+      f.craneComboWindow > 0 &&
+      (f.craneLastHitMoveId === 'C18' || f.craneLastHitMoveId === 'C30') &&
+      f.craneLastHitConnected &&
+      f.attack < 0 &&
+      gap < 165
+    ) {
+      this.performCraneAction(f, 'Kick', { x: 0, y: -1 });
+      return 0;
+    }
+
+    // Follow up confirmed Flying Crane Kick (C17) with Aerial Feather Chain (C28)
+    if (
+      f.craneComboWindow > 0 &&
+      f.craneLastHitMoveId === 'C17' &&
+      f.craneLastHitConnected &&
+      f.attack < 0 &&
       gap < 155
     ) {
-      const candidates: Array<[AttackButton, RelativeDirection, Vec2]> =
-        fid === 'mountain'
-          ? [
-              ['punch', 'neutral', { x: 0, y: 0 }],
-              ['punch', 'up', { x: 0, y: -1 }],
-              ['kick', 'forward', { x: f.face, y: 0 }],
-              ['kick', 'neutral', { x: 0, y: 0 }],
-            ]
-          : fid === 'crane'
-          ? [
-              ['punch', 'neutral', { x: 0, y: 0 }],
-              ['punch', 'up', { x: 0, y: -1 }],
-              ['kick', 'forward', { x: f.face, y: 0 }],
-              ['kick', 'neutral', { x: 0, y: 0 }],
-            ]
-          : fid === 'tiger'
-          ? [
-              ['punch', 'neutral', { x: 0, y: 0 }],
-              ['punch', 'forward', { x: f.face, y: 0 }],
-              ['kick', 'neutral', { x: 0, y: 0 }],
-              ['kick', 'up', { x: 0, y: -1 }],
-            ]
-          : [
-              ['punch', 'neutral', { x: 0, y: 0 }],
-              ['punch', 'up', { x: 0, y: -1 }],
-              ['kick', 'forward', { x: f.face, y: 0 }],
-              ['kick', 'back', { x: -f.face, y: 0 }],
-            ];
-      for (const [btn, rdir, vec] of candidates) {
-        const edge = resolveChainEdge(activeVm.id, btn, rdir, f.v1RouteContext);
-        if (edge && edge.condition === 'hit' && Math.random() < 0.72) {
-          if (this.tryV1Action(f, btn, vec, rdir)) return 0;
-        }
-      }
+      this.performCraneAction(f, 'Punch', { x: 0, y: 0 });
+      return 0;
     }
 
-    // 4. Dash-late attack cancel when AI rushes forward into range
-    if (activeVm && activeVm.category === 'dash' && f.dash > 0 && f.dashDir * f.face > 0 && gap < 135) {
-      const btn: AttackButton = Math.random() < 0.55 ? 'punch' : 'kick';
-      if (this.tryV1Action(f, btn, { x: f.face, y: 0 }, 'forward')) return 0;
-    }
-
-    // 5. Break out of sustained guard recoil with a fast jab poke
+    // Break out of persistent block recoil with quick Crane Jab
     if (
       (f.guard || f.plan === 'guard') &&
       f.guardRecoil > 0.14 &&
-      gap < 132 &&
+      gap < 130 &&
       other.reaction !== 'fall' &&
       f.attack < 0
     ) {
       f.plan = 'approach';
       this.setGuard(f, false);
-      this.performV1Action(f, 'Punch', { x: 0, y: 0 });
+      this.performCraneAction(f, 'Punch', { x: 0, y: 0 });
       return 0;
     }
 
@@ -2143,7 +2489,6 @@ export class WuxiaEngine {
         (0.18 + Math.random() * 0.22) / (0.85 + this.settings.aggression + effDiff * 0.2);
       f.plan = 'approach';
 
-      // Defensive reaction to incoming attack
       if (
         other.attack >= 0 &&
         gap < 155 &&
@@ -2152,126 +2497,95 @@ export class WuxiaEngine {
         f.guardCd <= 0 &&
         Math.random() < 0.16 + effDiff * 0.08
       ) {
-        const defRoll = Math.random();
-        if (
-          fid === 'mountain' &&
-          f.meter >= 25 &&
-          (f.specialCooldowns['M34'] ?? 0) <= 0 &&
-          gap < 125 &&
-          defRoll < 0.34
-        ) {
-          this.performV1Action(f, 'Special', { x: -f.face, y: 0 }); // M34 Iron Fortress
-          return 0;
-        }
-        if (
-          fid === 'crane' &&
-          f.meter >= 25 &&
-          (f.specialCooldowns['C42'] ?? 0) <= 0 &&
-          gap < 125 &&
-          defRoll < 0.36
-        ) {
-          this.performV1Action(f, 'Special', { x: -f.face, y: 0 }); // C42 Wing Guard Counter
-          return 0;
-        }
-        if (fid === 'shadow' && defRoll < 0.35 && f.energy >= 10) {
-          this.performV1Action(f, 'Dash', { x: 0, y: 1 }); // SH29 Ground Slip
+        if ((f.specialCooldowns['C42'] ?? 0) <= 0 && gap < 125 && Math.random() < 0.35) {
+          this.performCraneAction(f, 'Special', { x: -f.face, y: 0 }); // Wing Guard Counter (C42)
           return 0;
         }
         f.plan = 'guard';
-      } else if (gap < 56 && Math.random() < 0.2) {
-        if (fid === 'crane' && f.energy >= 10 && Math.random() < 0.45) {
-          this.performV1Action(f, 'Dash', { x: -f.face, y: -1 }); // C37 Backflip
-          return 0;
-        }
-        if ((fid === 'shadow' || fid === 'tiger') && f.energy >= 10 && Math.random() < 0.35) {
-          this.performV1Action(f, 'Dash', { x: -f.face, y: 0 }); // Backdash
+      } else if (gap < 58 && Math.random() < 0.22) {
+        if ((f.specialCooldowns['C37'] ?? 0) <= 0 && f.energy >= 12 && Math.random() < 0.45) {
+          this.performCraneAction(f, 'Dash', { x: -f.face, y: -1 }); // Backflip Escape (C37)
           return 0;
         }
         f.plan = 'retreat';
       }
 
       if (
-        gap < 195 &&
+        gap < 190 &&
         other.reaction !== 'fall' &&
         f.plan !== 'guard' &&
-        Math.random() < this.settings.aggression + 0.24
+        Math.random() < this.settings.aggression + 0.25
       ) {
         this.setGuard(f, false);
         const behindEnemy = this.fighters.some(
-          (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 135
+          (e) => e !== f && e.hp > 0 && (e.x - f.x) * f.face < -10 && Math.abs(e.x - f.x) < 128
         );
 
-        // Ultimate trigger when grounded & 100% meter
-        if (f.meter >= 99.9 && f.y <= 4 && gap <= 165 && Math.random() < 0.34) {
-          this.performV1Action(f, 'Special', { x: 0, y: 0 });
+        if (f.meter >= 99.9 && gap <= 185 && Math.random() < 0.36) {
+          this.performCraneAction(f, 'Special', { x: 0, y: 0 }); // Ultimate C45
+          return 0;
+        }
+        if (behindEnemy && Math.random() < 0.55) {
+          this.performCraneAction(f, Math.random() < 0.5 ? 'Kick' : 'Punch', { x: -f.face, y: 0 });
           return 0;
         }
 
-        // Back attack check
-        if (behindEnemy && Math.random() < 0.52) {
-          this.performV1Action(f, Math.random() < 0.5 ? 'Kick' : 'Punch', { x: -f.face, y: 0 });
-          return 0;
-        }
-
-        // Anti-air response when opponent jumps
-        if (other.y > 38 && gap < 145) {
-          const aaRoll = Math.random();
-          if (f.meter >= 25 && aaRoll < 0.42) {
-            this.performV1Action(f, 'Special', { x: 0, y: -1 });
+        // Anti-air Heavenly Crane (C40) or Flying Wing Punch (C08) when opponent is airborne (only from ground/first air use)
+        if (other.y > 35 && gap < 145 && (f.y <= 24 || !f.airDash)) {
+          if ((f.specialCooldowns['C40'] ?? 0) <= 0 && f.energy >= 18 && Math.random() < 0.48) {
+            this.performCraneAction(f, 'Special', { x: 0, y: -1 });
           } else {
-            this.performV1Action(f, aaRoll < 0.72 ? 'Punch' : 'Kick', { x: 0, y: -1 });
+            this.performCraneAction(f, 'Punch', { x: 0, y: -1 });
           }
           return 0;
         }
 
-        // Gap closers & mid-range tools
         const r = Math.random();
-        if (gap > 135 && gap < 195) {
-          if (r < 0.32 && f.meter >= 25) {
-            this.performV1Action(f, 'Special', { x: f.face, y: -1 }); // Up-Forward + Special
-          } else if (r < 0.65) {
-            this.performV1Action(f, 'Kick', { x: f.face, y: -1 }); // Gap-closing aerial/forward kick
-          } else {
-            this.performV1Action(f, 'Dash', { x: f.face, y: 0 });
+        if (gap > 135 && gap < 190) {
+          if (f.y <= 24 && r < 0.32 && (f.specialCooldowns['C43'] ?? 0) <= 0) {
+            this.performCraneAction(f, 'Special', { x: f.face, y: -1 }); // Crosswind Strike (C43)
+          } else if (f.y <= 24 && r < 0.65) {
+            this.performCraneAction(f, 'Kick', { x: f.face, y: -1 }); // Flying Crane Kick (C17)
+          } else if ((f.specialCooldowns['C32'] ?? 0) <= 0 && (f.y <= 24 || !f.airDash)) {
+            this.performCraneAction(f, 'Dash', { x: f.face, y: 0 }); // Feather Dash (C32)
           }
-        } else if (fid === 'mountain' && f.meter >= 25 && gap < 95 && r < 0.18 && (f.specialCooldowns['M36'] ?? 0) <= 0) {
-          this.performV1Action(f, 'Special', { x: f.face, y: 1 }); // M36 Mountain Back Slam grapple
-        } else if (r < 0.24 && f.meter >= 25 && gap < 140) {
-          const spOptions: Vec2[] = [
-            { x: f.face, y: 0 },
-            { x: 0, y: 1 },
-            { x: f.face, y: 1 },
-          ];
-          const pick = spOptions[Math.floor(Math.random() * spOptions.length)];
-          this.performV1Action(f, 'Special', pick);
-        } else if (r < 0.34 && f.sweepCd <= 0 && gap < 126 && (other.guard || Math.random() < 0.48)) {
-          this.performV1Action(f, 'Kick', { x: f.face, y: 1 }); // Down-Forward Sweep
-        } else if (r < 0.68) {
-          const pOptions: Vec2[] = [
-            { x: 0, y: 0 },
-            { x: 0, y: 0 },
-            { x: f.face, y: 0 },
-            { x: 0, y: 1 },
-            { x: 0, y: -1 },
-          ];
-          const pick = pOptions[Math.floor(Math.random() * pOptions.length)];
-          this.performV1Action(f, 'Punch', pick);
+        } else if (r < 0.18 && (f.specialCooldowns['C39'] ?? 0) <= 0 && gap < 138) {
+          this.performCraneAction(f, 'Special', { x: f.face, y: 0 }); // Silken Tempest (C39)
+        } else if (r < 0.28 && (f.specialCooldowns['C41'] ?? 0) <= 0 && gap < 135) {
+          this.performCraneAction(f, 'Special', { x: 0, y: 1 }); // Featherstorm (C41)
+        } else if (r < 0.36 && f.sweepCd <= 0 && gap < 122 && (other.guard || Math.random() < 0.5)) {
+          this.performCraneAction(f, 'Kick', { x: f.face, y: 1 }); // Wing Sweep (C18/C30)
+        } else if (r < 0.66) {
+          // 2-3 hit punch chain (C01->C02->C03 or C04->C22 or C01->C02->C05)
+          const variant = Math.random();
+          if (variant < 0.35) {
+            this.performCraneAction(f, 'Punch', { x: f.face, y: 0 }); // C04 Wing Elbow
+            this.performCraneAction(f, 'Punch', { x: 0, y: 0 }); // C22 follow-up
+          } else {
+            this.performCraneAction(f, 'Punch', { x: 0, y: 0 });
+            this.performCraneAction(f, 'Punch', { x: 0, y: 0 });
+          }
         } else {
-          const kOptions: Vec2[] = [
-            { x: 0, y: 0 },
-            { x: 0, y: 0 },
-            { x: f.face, y: 0 },
-            { x: 0, y: 1 },
-            { x: -f.face, y: -1 },
-          ];
-          const pick = kOptions[Math.floor(Math.random() * kOptions.length)];
-          this.performV1Action(f, 'Kick', pick);
+          // Kick combos (C10->C11->C12, C16, C19, C13)
+          const kv = Math.random();
+          if (kv < 0.24) {
+            this.performCraneAction(f, 'Kick', { x: -f.face, y: 1 }); // Crouching Crescent (C19)
+          } else if (kv < 0.44) {
+            this.performCraneAction(f, 'Kick', { x: -f.face, y: -1 }); // Rear Wing Kick (C16)
+          } else {
+            this.performCraneAction(f, 'Kick', { x: 0, y: 0 });
+            this.performCraneAction(f, 'Kick', { x: 0, y: 0 });
+          }
         }
       }
 
-      if (gap > 205 && gap < 430 && other.reaction !== 'fall' && f.chargeCd <= 0 && Math.random() < 0.36) {
-        this.performV1Action(f, 'Dash', { x: f.face, y: 0 });
-        f.chargeCd = 2.2;
+      if (gap > 200 && gap < 430 && f.chargeCd <= 0 && Math.random() < 0.38) {
+        this.performCraneAction(
+          f,
+          'Dash',
+          Math.random() < 0.35 ? { x: f.face, y: 1 } : { x: f.face, y: 0 }
+        );
+        f.chargeCd = 2.4;
       }
     }
 
@@ -2293,7 +2607,7 @@ export class WuxiaEngine {
           if (h.time >= HOLD_SECONDS && !h.fired) {
             h.fired = true;
             const p = this.fighters[0];
-            if (p && !this.isV1Controlled(p)) {
+            if (p && !this.isCraneControlled(p)) {
               const iv = this.inputVector();
               if (h.name === 'Punch') this.performAction(p, 'Palm');
               else if (h.name === 'Kick' && iv.y >= -0.45 && p.airComboStage < 0) {
@@ -2310,19 +2624,19 @@ export class WuxiaEngine {
       }
 
       let elapsed = dt;
-      const active = this.fighters.filter((f) => f.specialStage >= 0 || this.isV1UltimateActive(f));
+      const active = this.fighters.filter((f) => f.specialStage >= 0);
       const launched = this.fighters.find((f) => f.finalLaunch && f.y > 0);
       if (this.koTime > 0) {
         elapsed *= 0.28;
       } else if (active.length > 0) {
-        const finals = active.filter((f) => this.specialFinal(f) || this.isV1UltimateActive(f));
+        const finals = active.filter((f) => this.specialFinal(f));
         const isRapid = active.some((f) => f.attack === 34 || f.attack === 35);
         if (finals.length > 0) {
-          elapsed *= 0.78;
+          elapsed *= 0.54;
         } else if (isRapid) {
           elapsed *= 0.88;
         } else {
-          elapsed *= 0.76;
+          elapsed *= 0.72;
         }
       } else if (launched) {
         elapsed *= launched.vy > -60 ? 0.52 : 1.58;
@@ -2453,8 +2767,8 @@ export class WuxiaEngine {
     this.setGuard(player, block);
     if (player.guard) player.crouching = false;
 
-    // Unified V1 directional crouch (Down) & jump (Up / Up-Forward / Up-Back)
-    if (!this.watch && this.isV1Controlled(player)) {
+    // Crane directional movement: Crouch (Down), Jump (Up / Up-Forward), Rolls & Backflip
+    if (!this.watch && this.isCraneControlled(player)) {
       const relDir = this.resolveRelativeDirection(iv, player.face);
       if (
         player.attack < 0 &&
@@ -2469,8 +2783,14 @@ export class WuxiaEngine {
         if (player.crouching) direction = 0;
 
         if (relDir !== this.prevZoneDir) {
-          if (relDir === 'up' || relDir === 'up-forward' || relDir === 'up-back') {
-            this.performV1Action(player, 'jump', iv);
+          if (relDir === 'up' || relDir === 'up-forward') {
+            this.performCraneAction(player, 'jump', iv);
+          } else if (relDir === 'up-back') {
+            this.triggerCraneEvade(player, 'backflip', -1);
+          } else if (relDir === 'down-forward') {
+            this.triggerCraneEvade(player, 'rollForward', 1);
+          } else if (relDir === 'down-back') {
+            this.triggerCraneEvade(player, 'rollBack', -1);
           }
         }
       } else if (player.attack < 0) {
@@ -2589,7 +2909,7 @@ export class WuxiaEngine {
     );
     this.cameraX = lerp(this.cameraX, targetCamX, 1 - Math.exp(-dt * 7.5));
 
-    const inSuper = this.fighters.some((f) => f.specialStage >= 0 || this.isV1UltimateActive(f));
+    const inSuper = this.fighters.some((f) => f.specialStage >= 0);
     const targetZoom =
       this.koTime > 0
         ? 1.15
@@ -2805,37 +3125,6 @@ export class WuxiaEngine {
     f.dashCd = Math.max(0, f.dashCd - dt);
     f.evadeCd = Math.max(0, f.evadeCd - dt);
     f.counterActive = Math.max(0, f.counterActive - dt);
-    f.braceActive = Math.max(0, f.braceActive - dt);
-    f.deflectCueTimer = Math.max(0, f.deflectCueTimer - dt);
-    f.sweepTokenTimer = Math.max(0, f.sweepTokenTimer - dt);
-    if (f.sweepTokenTimer === 0) {
-      f.sweepTokenTargetUid = -1;
-      f.sweepTokenFromId = '';
-    }
-    f.v1LandingTimer = Math.max(0, f.v1LandingTimer - dt);
-    if (f.v1LandingTimer === 0 && f.v1LandingConfirm) {
-      f.v1LandingConfirm = false;
-      f.v1LandingMoveId = '';
-    }
-    if (f.attack < 0 && f.y <= 4) {
-      f.v1RecoveryElapsedF += dt * 60;
-    }
-    if (this.freeze <= 0 && f.bufferedInput) {
-      f.bufferedInput.ttlF -= dt * 60;
-      if (f.bufferedInput.ttlF <= 0) {
-        f.bufferedInput = null;
-      }
-    }
-    if (f.v1ComboWindow > 0) {
-      f.v1ComboWindow = Math.max(0, f.v1ComboWindow - dt);
-      if (f.v1ComboWindow === 0 && f.attack < 0) {
-        f.v1LastHitMoveId = '';
-        f.v1LastHitConnected = false;
-        f.v1LastHitBlocked = false;
-        f.v1RouteContext = '';
-        f.v1TerminalChain = false;
-      }
-    }
     if (f.craneComboWindow > 0) {
       f.craneComboWindow = Math.max(0, f.craneComboWindow - dt);
       if (f.craneComboWindow === 0 && f.attack < 0) {
@@ -2848,13 +3137,8 @@ export class WuxiaEngine {
       if (next <= 0) delete f.specialCooldowns[k];
       else f.specialCooldowns[k] = next;
     }
-    if (f.stun <= 0 && f.y <= 1 && f.reaction === '' && !f.knockdown) {
-      f.comboHitCount = 0;
-      f.v1JuggleLaunched = false;
-      f.v1JuggleAirHit = false;
-    }
     if (f.stun > 0 || f.y > 1 || f.knockdown) {
-      if (f.attack < 0) f.crouching = false;
+      f.crouching = false;
     }
     f.land = Math.max(0, f.land - dt);
     f.wallCd = Math.max(0, f.wallCd - dt);
@@ -2874,13 +3158,7 @@ export class WuxiaEngine {
       if (f.evadeT > evadeDur) {
         f.evade = '';
         f.evadeDuration = 0;
-        if (f.attack < 0) {
-          f.crouching = false;
-          if (f.dash <= 0 && this.getV1Move(f)?.category === 'dash') {
-            f.v1MoveId = '';
-            f.v1RouteContext = '';
-          }
-        }
+        if (f.attack < 0) f.crouching = false;
       }
     }
     f.hurtLoad = Math.max(0, f.hurtLoad - dt * 6);
@@ -2894,16 +3172,7 @@ export class WuxiaEngine {
     if (f.reaction !== '') {
       const prevReactionPose = resolvePose(f, this.phase);
       f.reactionT += dt;
-      if (f.reaction === 'fall' && f.knockdownStage !== '') {
-        const total = f.reactionT + f.stun;
-        const frac = total > 0 ? f.reactionT / total : 1;
-        f.knockdownStage = frac < 0.34 ? 'fall' : frac < 0.72 ? 'down' : 'getup';
-        if (f.stun <= 0) {
-          captureTransitionFrom(f, prevReactionPose, 0.12);
-          f.reaction = '';
-          f.knockdownStage = '';
-        }
-      } else if (f.reactionT > (f.reaction === 'fall' ? 1.58 : 1.25) && f.reaction !== 'ko') {
+      if (f.reactionT > (f.reaction === 'fall' ? 1.58 : 1.25) && f.reaction !== 'ko') {
         captureTransitionFrom(f, prevReactionPose, 0.14);
         f.reaction = '';
       }
@@ -2911,12 +3180,7 @@ export class WuxiaEngine {
 
     if (f.throwCapturedByUid >= 0) {
       const captor = this.fighters.find((e) => e.uid === f.throwCapturedByUid);
-      const captorActive =
-        captor &&
-        captor.hp > 0 &&
-        captor.stun <= 0 &&
-        (captor.attack === 59 || captor.grapplePhase === 'captured' || captor.grapplePhase === 'slam');
-      if (!captorActive) {
+      if (!captor || captor.hp <= 0 || captor.attack !== 59 || captor.stun > 0) {
         f.throwCapturedByUid = -1;
         f.knockdown = f.y > 10;
       } else {
@@ -2944,8 +3208,6 @@ export class WuxiaEngine {
       f.lastTip = null;
       f.visualTip = null;
     }
-
-    const activeVm = f.specialStage < 0 && this.isV1Controlled(f) ? this.getV1Move(f) : null;
 
     if (f.stun > 0) {
       f.vx *= Math.exp(-dt * 3.8);
@@ -3106,27 +3368,17 @@ export class WuxiaEngine {
       f.vx = (f.evade === 'rollForward' ? 1 : -1) * f.face * 475;
     } else if (f.dash > 0) {
       f.dash -= dt;
-      if (activeVm && activeVm.category === 'dash' && f.dashTotal > 0 && activeVm.routeTravelH) {
-        f.vx = (activeVm.routeTravelH * STAGE_H * f.face) / f.dashTotal;
-      } else {
-        f.vx = f.dashDir * 640 * f.stats.speed;
-      }
+      f.vx = f.dashDir * 640 * f.stats.speed;
       if (f.dash <= 0) {
         f.dash = 0;
         if (f.attack < 0) {
-          f.vx = f.dashDir * 140;
-          if (activeVm && activeVm.category === 'dash' && f.evade === '') {
-            f.v1MoveId = '';
-            f.v1RouteContext = '';
-            f.v1TravelRemainingPx = 0;
-            f.v1TravelSpeedPx = 0;
-          }
+          f.vx = f.dashDir * 190 * f.stats.speed;
         }
       }
       if (this.frameCounter % 3 === 0) {
         this.trails.push({
           pose: resolvePose(f, this.phase),
-          color: activeVm?.ultimate ? f.auraColor : f.color,
+          color: f.color,
           face: f.face,
           gender: f.gender,
           style: f.style,
@@ -3138,89 +3390,6 @@ export class WuxiaEngine {
       }
       if (f.y <= 1 && this.frameCounter % 2 === 0) {
         this.spawnBurst(f.x - f.dashDir * 14, FLOOR_Y - 2, '#c8bfa9', 2);
-      }
-    } else if (activeVm && f.attack >= 0) {
-      const elapsedF = f.attackT * 60;
-      const frontEnemy = this.nearestEnemy(f, f.face);
-      const frontGap = Math.abs(frontEnemy.x - f.x);
-
-      if (activeVm.airborneSpec) {
-        const spec = activeVm.airborneSpec;
-        if (!f.airDash && f.y <= 1 && spec.takeoffF > 0 && elapsedF >= spec.takeoffF) {
-          f.airDash = true;
-          f.y = 1;
-          const peakPx = Math.max(22, spec.peakH * STAGE_H);
-          f.vy = capAirLaunchVy(f.y, Math.sqrt(2 * GRAVITY * peakPx), MAX_AIR_APEX_Y);
-          const flightSec = Math.max(0.22, spec.flightF / 60);
-          f.vx = f.face * ((spec.forwardH * STAGE_H) / flightSec);
-          if (f.attack === 13) f.aerialDrive = 0.42;
-          this.audio.playSfx('jump', this.settings.soundEnabled);
-        }
-        if (
-          spec.vaultCross &&
-          !f.specialCrossed &&
-          f.y > 10 &&
-          elapsedF >= spec.takeoffF &&
-          frontEnemy.hp > 0 &&
-          (frontEnemy.x - f.x) * f.face < -28
-        ) {
-          captureTransitionFrom(f, resolvePose(f, this.phase), 0.06);
-          f.specialCrossed = true;
-          f.face = frontEnemy.x > f.x ? 1 : -1;
-          f.attackFacing = f.face;
-          if (f.motion) {
-            f.motion.face = f.face;
-            clampMotionFeet(f);
-          }
-          f.lastTip = null;
-        }
-      }
-
-      if (activeVm.retreatThenReturn) {
-        const rtr = activeVm.retreatThenReturn;
-        const startupF = getMoveStartupFrames(activeVm, f.v1AirStarted);
-        if (elapsedF < rtr.retreatEndF) {
-          f.vx = -f.face * ((rtr.retreatH * STAGE_H) / Math.max(1 / 60, rtr.retreatEndF / 60));
-        } else if (elapsedF < rtr.brakeEndF) {
-          f.vx = 0;
-        } else if (elapsedF < startupF) {
-          const retSec = Math.max(1 / 60, (startupF - rtr.brakeEndF) / 60);
-          f.vx = f.face * ((rtr.returnH * STAGE_H) / retSec);
-        } else {
-          f.vx = lerp(f.vx, 0, 1 - Math.exp(-dt * 18));
-        }
-      } else if (Math.abs(f.v1TravelRemainingPx) > 1) {
-        const movingFwd = f.v1TravelSpeedPx > 0;
-        if (movingFwd && frontGap < 50 && !activeVm.airborneSpec?.vaultCross) {
-          f.v1TravelRemainingPx = 0;
-          f.v1TravelSpeedPx = 0;
-          f.vx = 0;
-        } else {
-          const stepPx = f.v1TravelSpeedPx * dt;
-          f.vx = f.face * f.v1TravelSpeedPx;
-          if (Math.abs(stepPx) >= Math.abs(f.v1TravelRemainingPx)) {
-            f.v1TravelRemainingPx = 0;
-            f.v1TravelSpeedPx = 0;
-          } else {
-            f.v1TravelRemainingPx -= stepPx;
-          }
-        }
-      } else if (f.y <= 1) {
-        f.vx = lerp(f.vx, 0, 1 - Math.exp(-dt * 18));
-      }
-
-      if (activeVm.ultimate && Math.abs(f.vx) > 140 && this.frameCounter % 2 === 0) {
-        this.trails.push({
-          pose: resolvePose(f, this.phase),
-          color: f.auraColor,
-          face: f.face,
-          gender: f.gender,
-          style: f.style,
-          headbandColor: f.headbandColor,
-          naked: f.naked,
-          life: 0.17,
-          maxLife: 0.17,
-        });
       }
     } else if (f.kickChainStage >= 0 && f.kickChainStage <= 3) {
       const target = this.nearestEnemy(f, f.face);
@@ -3236,43 +3405,37 @@ export class WuxiaEngine {
         !f.guard &&
         dir * f.face > 0 &&
         mpGap > 175;
-      const walkMult = WALK_SPEED_MULTIPLIER[fighterIdFromStyle(f.style)];
-      const isV1Walk = this.isV1Controlled(f);
-      const baseSpeed =
+      const speed =
         f.retreat > 0 || f.guard
           ? 110
           : f.attack >= 0
           ? 85
           : dir * f.face < 0
-          ? isV1Walk
-            ? 145 * walkMult.backward
-            : 145
+          ? 145
           : survivalSprint
           ? 355
-          : isV1Walk
-          ? 195 * walkMult.forward
           : 195;
       const frontEnemy = this.nearestEnemy(f, f.face);
       const frontGap = Math.abs(frontEnemy.x - f.x);
       let lungePush = 0;
-      if (f.attack >= 0 && !f.hit && frontGap >= 62 && !isV1Walk) {
+      if (f.attack >= 0 && !f.hit && frontGap >= 62) {
         const atkSpec = MOVES[f.attack];
         const atkDur = this.getAttackDuration(f);
         const prog = f.attackT / Math.max(0.05, atkDur);
-        if (atkSpec.isBackAttack) {
+        if (atkSpec.isBackAttack || (f.craneMoveId === 'C03' && frontGap > 130)) {
           lungePush = 0;
         } else if (
           [1, 7, 14, 15, 24, 25, 28, 29, 30, 32, 33, 40, 41, 47, 52, 54, 55, 57, 63, 66, 74].includes(f.attack)
         ) {
           lungePush = prog >= 0.1 && prog <= 0.44 ? f.face * 92 : f.face * 24;
         } else if (atkSpec.limb === 'foot' && f.y <= 1) {
+          // Grounded kicks keep support leg planted cleanly
           lungePush = prog <= 0.34 ? f.face * 16 : 0;
         } else {
           lungePush = f.face * 36;
         }
       }
-      const speedFactor = isV1Walk ? 1.0 : f.stats.speed;
-      const targetVx = dir * baseSpeed * speedFactor + lungePush;
+      const targetVx = dir * speed * f.stats.speed + lungePush;
       f.vx = lerp(f.vx, targetVx, 1 - Math.exp(-dt * 16));
     }
 
@@ -3309,7 +3472,7 @@ export class WuxiaEngine {
         f.y += f.vy * dt;
         f.vy -= GRAVITY * dt;
       }
-      if (f.specialStage < 0 && !activeVm?.airborneSpec) {
+      if (f.specialStage < 0) {
         if (f.y > MAX_AIR_APEX_Y && f.vy > 0) {
           f.vy *= Math.exp(-dt * 12);
         }
@@ -3330,13 +3493,6 @@ export class WuxiaEngine {
         f.juggle = 0;
         f.airComboStage = -1;
         f.finalLaunch = false;
-        f.v1UsedAirAction = false;
-        if (f.v1LandingPending) {
-          f.v1LandingPending = false;
-          f.v1LandingConfirm = true;
-          f.v1LandingTimer = 14 / 60;
-          f.v1RecoveryElapsedF = 0;
-        }
         if (
           !f.knockdown &&
           f.stun <= 0 &&
@@ -3347,13 +3503,8 @@ export class WuxiaEngine {
         if (f.knockdown && f.reaction !== 'ko') {
           f.reaction = 'fall';
           f.reactionT = 0;
+          f.stun = 1.58;
           f.knockdown = false;
-          if (f.knockdownStage !== '' || this.isV1Controlled(f)) {
-            f.knockdownStage = 'fall';
-            f.stun = wasFinalLaunch ? 68 / 60 : 58 / 60;
-          } else {
-            f.stun = 1.58;
-          }
           this.cracks.push({ x: f.x, y: FLOOR_Y + 2, life: 1.5, maxLife: 1.5, scale: 1.18 });
         }
         this.rings.push({
@@ -3475,165 +3626,9 @@ export class WuxiaEngine {
       }
       f.visualTip = tip;
       f.attackT += dt;
-
-      // V1 multi-hit sub-windows, continueOn truncation, and deterministic grapples (M36 / M37)
-      if (activeVm && this.isV1Controlled(f)) {
-        const elapsedF = f.attackT * 60;
-        const startupF = getMoveStartupFrames(activeVm, f.v1AirStarted);
-        const offsetF = Math.floor(elapsedF) - startupF;
-        const activeGroupInfo = getActiveHitGroup(activeVm, elapsedF, f.v1AirStarted);
-        if (activeGroupInfo && !f.v1GroupFailed) {
-          const { index: gIdx, group } = activeGroupInfo;
-          if (group.poseId !== undefined && f.attack !== group.poseId) {
-            captureTransitionFrom(f, resolvePose(f, this.phase), 0.055);
-            f.attack = group.poseId;
-            f.lastTip = null;
-            f.hit = false;
-            if (group.stepH) {
-              const stepPx = group.stepH * STAGE_H;
-              const spanSec = Math.max(2, group.toF - group.fromF + 1) / 60;
-              f.v1TravelRemainingPx = stepPx;
-              f.v1TravelSpeedPx = stepPx / spanSec;
-            }
-          }
-
-          if (group.event === 'grappleCapture' && f.throwVictimUid < 0) {
-            const grabRangePx = group.rangeH * STAGE_H + 40;
-            const victim = this.fighters
-              .slice(f === this.fighters[0] ? 1 : 0)
-              .find(
-                (e) =>
-                  e !== f &&
-                  e.hp > 0 &&
-                  e.y <= 45 &&
-                  e.throwCapturedByUid < 0 &&
-                  e.specialStage < 0 &&
-                  e.reaction !== 'fall' &&
-                  e.reaction !== 'ko' &&
-                  Math.abs(e.x - f.x) < grabRangePx &&
-                  (e.x - f.x) * f.face >= -22
-              );
-            if (victim) {
-              f.throwVictimUid = victim.uid;
-              f.grapplePhase = 'captured';
-              f.v1GroupHitMask |= 1 << gIdx;
-              victim.throwCapturedByUid = f.uid;
-              victim.throwDir = f.face;
-              victim.throwProgress = 0.08;
-              victim.face = -f.face;
-              victim.attack = -1;
-              victim.v1MoveId = '';
-              victim.specialStage = -1;
-              victim.queue = '';
-              victim.pendingActions = [];
-              victim.guard = false;
-              victim.dash = 0;
-              victim.braceActive = 0;
-              victim.counterActive = 0;
-              victim.stun = 0.95;
-              victim.vx = 0;
-              victim.vy = 0;
-              victim.y = 0;
-              victim.reaction = '';
-              victim.poseFrom = null;
-              this.spawnBurst((f.x + victim.x) * 0.5, FLOOR_Y - 84, '#f3cf80', 12);
-              this.audio.playSfx('punch', this.settings.soundEnabled, 0.75);
-            }
-          }
-        }
-
-        if (f.throwVictimUid >= 0 && !f.v1GroupFailed) {
-          const capIdx = activeVm.hits.findIndex((h) => h.event === 'grappleCapture');
-          const slamIdx = activeVm.hits.findIndex((h) => h.event === 'grappleSlam');
-          const b = this.fighters.find((e) => e.uid === f.throwVictimUid);
-          if (!b || b.hp <= 0 || capIdx < 0 || slamIdx < 0) {
-            f.throwVictimUid = -1;
-          } else {
-            const capGroup = activeVm.hits[capIdx];
-            const slamGroup = activeVm.hits[slamIdx];
-            const arcT = smoothstep(capGroup.fromF, slamGroup.fromF, offsetF);
-            const theta = arcT * Math.PI;
-            b.throwProgress = lerp(0.08, 0.74, arcT);
-            b.x = clamp(f.x + f.face * Math.cos(theta) * 114, LEFT_EDGE + 16, RIGHT_EDGE - 16);
-            b.y = Math.max(0, Math.sin(theta) * 152);
-            b.vx = 0;
-            b.vy = 0;
-            b.stun = Math.max(b.stun, 0.35);
-
-            if (arcT > 0.05 && arcT < 0.95 && this.frameCounter % 2 === 0) {
-              this.spawnBurst(b.x, FLOOR_Y - b.y - 54, '#e9dcc0', 2);
-            }
-
-            if (offsetF >= slamGroup.fromF && (f.v1GroupHitMask & (1 << slamIdx)) === 0) {
-              f.v1GroupHitMask |= 1 << slamIdx;
-              f.grapplePhase = 'slam';
-              b.comboHitCount = b.stun > 0 ? b.comboHitCount + 1 : 1;
-              const comboScale = [1.0, 0.9, 0.8, 0.7, 0.65][Math.min(4, Math.max(0, b.comboHitCount - 1))];
-              const dmg = Math.max(1, slamGroup.damage * HP_SCALE * comboScale);
-              b.hp = Math.max(0, b.hp - dmg);
-              b.flash = 0.08;
-              b.throwCapturedByUid = -1;
-              f.throwVictimUid = -1;
-              b.face = f.face;
-              b.y = 0;
-              b.vy = 0;
-              b.vx = -f.face * slamGroup.knockbackH * STAGE_H * 2.2;
-              b.knockdown = false;
-              b.reaction = b.hp <= 0 ? 'ko' : 'fall';
-              b.reactionT = 0;
-              b.knockdownStage = b.hp <= 0 ? '' : 'fall';
-              b.stun = b.hp <= 0 ? 5 : 68 / 60;
-              b.poseFrom = null;
-              f.v1LastHitMoveId = activeVm.id;
-              f.v1LastHitConnected = true;
-              f.v1LastHitBlocked = false;
-              f.v1ComboWindow = 0.65;
-
-              if (f === this.fighters[0]) {
-                f.points += 65;
-                if (!activeVm.ultimate) f.meter = Math.min(100, f.meter + 6);
-                this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
-                this.comboTimer = 1.25;
-                this.progress.bestCombo = Math.max(this.progress.bestCombo, this.combo);
-                this.hits += 1;
-                this.survivalFocusUid = b.uid;
-              }
-              this.spawnGroundDust(b.x, 1.95);
-              this.spawnGroundDust(b.x - f.face * 26, 1.25);
-              this.spawnBurst(b.x, FLOOR_Y - 8, '#dfd2b8', 28);
-              this.cracks.push(
-                { x: b.x, y: FLOOR_Y + 2, life: 2.4, maxLife: 2.4, scale: 2.0 },
-                { x: b.x - f.face * 22, y: FLOOR_Y + 2, life: 1.9, maxLife: 1.9, scale: 1.35 }
-              );
-              this.rings.push(
-                { x: b.x, y: FLOOR_Y - 4, life: 0.38, maxLife: 0.38, heavy: true, color: '#f4976c', angle: 0 },
-                { x: b.x, y: FLOOR_Y - 4, life: 0.3, maxLife: 0.3, heavy: true, color: '#f8e6b4', angle: 0.35 }
-              );
-              this.freeze = (slamGroup.hitStopF ?? 5) / 60;
-              this.shake = 17.5;
-              this.audio.playSfx('heavyPunch', this.settings.soundEnabled);
-              this.audio.playSfx('ko', this.settings.soundEnabled, 0.55);
-              this.announce(activeVm.name, 1.6);
-            }
-          }
-        }
-
-        if (!f.v1GroupFailed && activeVm.hits.length > 1) {
-          for (let gi = 0; gi < activeVm.hits.length; gi++) {
-            const g = activeVm.hits[gi];
-            if (g.continueOn && offsetF > g.toF && (f.v1GroupHitMask & (1 << gi)) === 0) {
-              f.v1GroupFailed = true;
-              f.v1GroupFailedAtF = Math.floor(elapsedF);
-              if (g.event === 'grappleCapture') f.grapplePhase = 'failed';
-              break;
-            }
-          }
-        }
-      }
-
       const duration = this.getAttackDuration(f);
 
-      if (f.attack === 59 && !activeVm) {
+      if (f.attack === 59) {
         const prog = clamp(f.attackT / duration, 0, 1);
         if (prog >= 0.08 && prog <= 0.32 && f.throwVictimUid < 0) {
           const grabCandidate = this.fighters
@@ -3672,6 +3667,7 @@ export class WuxiaEngine {
             this.audio.playSfx('punch', this.settings.soundEnabled, 0.75);
           }
         } else if (prog > 0.34 && f.throwVictimUid < 0) {
+          // Whiffed grab recovers quickly
           f.attackT += dt * 0.9;
         }
 
@@ -3720,6 +3716,7 @@ export class WuxiaEngine {
                 this.survivalFocusUid = b.uid;
               }
 
+              // Dust eruption & double shockwaves on hard landing
               this.spawnGroundDust(b.x, 1.95);
               this.spawnGroundDust(b.x - f.face * 26, 1.25);
               this.spawnBurst(b.x, FLOOR_Y - 8, '#dfd2b8', 28);
@@ -3728,8 +3725,24 @@ export class WuxiaEngine {
                 { x: b.x - f.face * 22, y: FLOOR_Y + 2, life: 1.9, maxLife: 1.9, scale: 1.35 }
               );
               this.rings.push(
-                { x: b.x, y: FLOOR_Y - 4, life: 0.38, maxLife: 0.38, heavy: true, color: '#f4976c', angle: 0 },
-                { x: b.x, y: FLOOR_Y - 4, life: 0.3, maxLife: 0.3, heavy: true, color: '#f8e6b4', angle: 0.35 }
+                {
+                  x: b.x,
+                  y: FLOOR_Y - 4,
+                  life: 0.38,
+                  maxLife: 0.38,
+                  heavy: true,
+                  color: '#f4976c',
+                  angle: 0,
+                },
+                {
+                  x: b.x,
+                  y: FLOOR_Y - 4,
+                  life: 0.3,
+                  maxLife: 0.3,
+                  heavy: true,
+                  color: '#f8e6b4',
+                  angle: 0.35,
+                }
               );
               this.freeze = 0.065;
               this.shake = 17.5;
@@ -3743,8 +3756,7 @@ export class WuxiaEngine {
 
       if (
         f.attackT >= duration ||
-        (!activeVm &&
-          f.specialStage < 0 &&
+        (f.specialStage < 0 &&
           f.airComboStage < 0 &&
           f.kickChainStage < 0 &&
           f.attack !== 59 &&
@@ -3752,164 +3764,118 @@ export class WuxiaEngine {
           f.queue !== '' &&
           f.attackT > duration * 0.65)
       ) {
-        const wasSmackdownHit = (f.attack === 59 && !activeVm && f.hit) || (activeVm?.abilityKey === 'grapple' && f.grapplePhase === 'slam');
+        const wasSmackdownHit = f.attack === 59 && f.hit;
         if (f.throwVictimUid >= 0) {
           const leftover = this.fighters.find((e) => e.uid === f.throwVictimUid);
           if (leftover) leftover.throwCapturedByUid = -1;
           f.throwVictimUid = -1;
         }
-
-        if (activeVm && this.isV1Controlled(f)) {
-          captureTransitionFrom(f, visual, 0.1);
+        const canImmediateChain =
+          !wasSmackdownHit &&
+          f.specialStage < 0 &&
+          f.airComboStage < 0 &&
+          f.kickChainStage < 0 &&
+          f.queue !== '' &&
+          f.stun <= 0;
+        if (wasSmackdownHit) {
+          captureTransitionFrom(f, visual, 0.14);
           f.attack = -1;
+          f.craneMoveId = '';
           f.contactClampDist = null;
           f.tipTrail = [];
-          f.crouching = false;
-          f.v1TravelRemainingPx = 0;
-          f.v1TravelSpeedPx = 0;
-          f.v1RecoveryElapsedF = 0;
-          f.grapplePhase = '';
-          f.braceActive = 0;
-          f.counterActive = 0;
-          const postRetreatH = activeVm.postHitRetreatH && f.v1LastHitConnected && !f.v1LastHitBlocked ? activeVm.postHitRetreatH : 0;
-          f.v1MoveId = '';
-          if (wasSmackdownHit) {
-            f.face = -f.face;
-            if (f.motion) {
-              f.motion.face = f.face;
-              clampMotionFeet(f);
-            }
+          f.cooldown = 0.04;
+          f.face = -f.face;
+          if (f.motion) {
+            f.motion.face = f.face;
+            clampMotionFeet(f);
           }
-          if (postRetreatH > 0) {
-            const retPx = postRetreatH * STAGE_H;
-            f.dash = 0.16;
-            f.dashTotal = 0.16;
-            f.dashDir = -f.face;
-            f.vx = -f.face * (retPx / 0.16);
+        } else if (canImmediateChain) {
+          // Chain seamlessly directly into next queued attack with zero idle gap
+          const queued = f.queue;
+          const aim = f.queuedDirection;
+          f.queue = '';
+          if (f.pendingActions.length > 0) {
+            const next = f.pendingActions.shift()!;
+            f.queue = next.kind;
+            f.queuedDirection = next.dir;
           }
-          if (f.bufferedInput) {
-            const buf = f.bufferedInput;
-            f.bufferedInput = null;
-            const btn: AttackButton = buf.kind === 'Sweep' ? 'kick' : buf.kind;
-            this.tryV1Action(f, btn, buf.dir, buf.relDir, buf.kind === 'Sweep');
+          captureTransitionFrom(f, visual, 0.06);
+          f.attack = -1;
+          f.craneMoveId = '';
+          f.contactClampDist = null;
+          f.tipTrail = [];
+          f.cooldown = 0;
+          this.performAction(f, queued, aim);
+          if (f.attack < 0) {
+            // Fallback if performAction could not fire (e.g., low stamina / sweep cd)
+            captureTransitionFrom(f, visual, 0.12);
+            f.cooldown = 0.04;
           }
         } else {
-          const canImmediateChain =
-            !wasSmackdownHit &&
-            f.specialStage < 0 &&
-            f.airComboStage < 0 &&
-            f.kickChainStage < 0 &&
-            f.queue !== '' &&
-            f.stun <= 0;
-          if (wasSmackdownHit) {
-            captureTransitionFrom(f, visual, 0.14);
-            f.attack = -1;
-            f.contactClampDist = null;
-            f.tipTrail = [];
-            f.cooldown = 0.04;
-            f.face = -f.face;
-            if (f.motion) {
-              f.motion.face = f.face;
-              clampMotionFeet(f);
-            }
-          } else if (canImmediateChain) {
-            const queued = f.queue;
-            const aim = f.queuedDirection;
-            f.queue = '';
-            if (f.pendingActions.length > 0) {
-              const next = f.pendingActions.shift()!;
-              f.queue = next.kind;
-              f.queuedDirection = next.dir;
-            }
-            captureTransitionFrom(f, visual, 0.06);
-            f.attack = -1;
-            f.contactClampDist = null;
-            f.tipTrail = [];
-            f.cooldown = 0;
-            this.performAction(f, queued, aim);
-            if (f.attack < 0) {
-              captureTransitionFrom(f, visual, 0.12);
-              f.cooldown = 0.04;
-            }
+          const prevCraneId = f.craneMoveId;
+          const whiffedCrane = !f.hit && prevCraneId !== '';
+          captureTransitionFrom(f, visual, 0.12);
+          f.attack = -1;
+          if (f.specialStage < 0) f.craneMoveId = '';
+          f.contactClampDist = null;
+          f.tipTrail = [];
+          const heavyWhiff =
+            whiffedCrane &&
+            ['C05', 'C13', 'C17', 'C18', 'C30', 'C34', 'C40', 'C41', 'C42', 'C43', 'C44'].includes(
+              prevCraneId
+            );
+          f.cooldown = heavyWhiff ? 0.09 : 0.04;
+        }
+        if (f.airComboStage >= 0) {
+          f.airComboStage += 1;
+          if (f.airComboStage === 1) {
+            f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
+            this.beginAttack(f, 22); // Rapid Face Kick 1 (R)
+          } else if (f.airComboStage === 2) {
+            f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
+            this.beginAttack(f, 21); // Rapid Face Kick 2 (L)
+          } else if (f.airComboStage === 3) {
+            f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
+            this.beginAttack(f, 23); // Rapid Face Kick 3 Finisher (R)
           } else {
-            captureTransitionFrom(f, visual, 0.12);
-            f.attack = -1;
-            f.contactClampDist = null;
-            f.tipTrail = [];
-            f.cooldown = 0.04;
+            f.airComboStage = -1;
+            f.cooldown = 0.18;
           }
-          if (f.airComboStage >= 0) {
-            f.airComboStage += 1;
-            if (f.airComboStage === 1) {
-              f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
-              this.beginAttack(f, 22);
-            } else if (f.airComboStage === 2) {
-              f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
-              this.beginAttack(f, 21);
-            } else if (f.airComboStage === 3) {
-              f.vy = f.y < 135 ? Math.max(f.vy, 50) : Math.min(f.vy, 0);
-              this.beginAttack(f, 23);
+        } else if (f.kickChainStage >= 0) {
+          f.kickChainStage += 1;
+          if (f.kickChainStage === 1) {
+            this.beginAttack(f, 49); // 2nd Body Snap Kick (R)
+          } else if (f.kickChainStage === 2) {
+            this.beginAttack(f, 50); // Alternate Crescent Kick (L)
+          } else if (f.kickChainStage === 3) {
+            this.beginAttack(f, 51); // Spinning Face Kick Finisher (R)
+          } else {
+            f.kickChainStage = -1;
+            f.cooldown = 0.18;
+          }
+        } else if (f.specialStage >= 0) {
+          const target = this.comboTarget(f);
+          if (
+            (f.specialKind > 0 && !f.specialConfirmed) ||
+            (f.style === 1 && f.specialKind === 0 && f.specialStage === 0 && !f.specialConfirmed) ||
+            (f.specialKind === 0 &&
+              f.style === 0 &&
+              f.specialStage === 1 &&
+              !f.specialConfirmed &&
+              (!target || Math.abs(target.x - f.x) > 135))
+          ) {
+            this.cancelSpecial(f);
+          } else {
+            f.specialStage += 1;
+            if (f.specialStage < this.specialSequence(f).length) {
+              this.startSpecialHit(f);
             } else {
-              f.airComboStage = -1;
-              f.cooldown = 0.18;
-            }
-          } else if (f.kickChainStage >= 0) {
-            f.kickChainStage += 1;
-            if (f.kickChainStage === 1) {
-              this.beginAttack(f, 49);
-            } else if (f.kickChainStage === 2) {
-              this.beginAttack(f, 50);
-            } else if (f.kickChainStage === 3) {
-              this.beginAttack(f, 51);
-            } else {
-              f.kickChainStage = -1;
-              f.cooldown = 0.18;
-            }
-          } else if (f.specialStage >= 0) {
-            const target = this.comboTarget(f);
-            if (
-              (f.specialKind > 0 && !f.specialConfirmed) ||
-              (f.style === 1 && f.specialKind === 0 && f.specialStage === 0 && !f.specialConfirmed) ||
-              (f.specialKind === 0 &&
-                f.style === 0 &&
-                f.specialStage === 1 &&
-                !f.specialConfirmed &&
-                (!target || Math.abs(target.x - f.x) > 135))
-            ) {
-              this.cancelSpecial(f);
-            } else {
-              f.specialStage += 1;
-              if (f.specialStage < this.specialSequence(f).length) {
-                this.startSpecialHit(f);
-              } else {
-                f.specialStage = -1;
-                f.cooldown = 0.25;
-              }
+              f.specialStage = -1;
+              f.craneMoveId = '';
+              f.cooldown = 0.25;
             }
           }
         }
-      }
-    }
-
-    if (
-      this.koTime <= 0 &&
-      f.attack < 0 &&
-      f.dash <= 0 &&
-      f.evade === '' &&
-      f.stun <= 0 &&
-      f.specialStage < 0 &&
-      this.isV1Controlled(f)
-    ) {
-      if (activeVm) {
-        f.v1MoveId = '';
-        f.v1RouteContext = '';
-        f.v1TerminalChain = false;
-      }
-      if (f.bufferedInput) {
-        const buf = f.bufferedInput;
-        f.bufferedInput = null;
-        const btn: AttackButton = buf.kind === 'Sweep' ? 'kick' : buf.kind;
-        this.tryV1Action(f, btn, buf.dir, buf.relDir, buf.kind === 'Sweep');
       }
     }
 
@@ -3978,8 +3944,6 @@ export class WuxiaEngine {
   private getMoveTip(g: Pose, moveId: number, spec: MoveSpec): Vec2 {
     if (moveId === 11) return g.ka;
     if (moveId === 14 || moveId === 24) return g.ea;
-    if (spec.isKnee) return spec.rear ? g.kb : g.ka;
-    if (spec.isElbow) return spec.rear ? g.eb : g.ea;
     const key = `${spec.limb}${spec.rear ? 'B' : 'A'}` as 'handA' | 'handB' | 'footA' | 'footB';
     return g[key];
   }
@@ -3999,6 +3963,8 @@ export class WuxiaEngine {
       attacker.hp <= 0 ||
       defender.hp <= 0 ||
       attacker.attack < 0 ||
+      attacker.attack === 59 ||
+      attacker.attack === 73 ||
       attacker.stun > 0 ||
       defender.invulnerable > 0 ||
       defender.throwCapturedByUid >= 0
@@ -4007,122 +3973,13 @@ export class WuxiaEngine {
     }
 
     const move = MOVES[attacker.attack];
-    const vm = attacker.specialStage < 0 && this.isV1Controlled(attacker) ? this.getV1Move(attacker) : null;
-
-    if (vm) {
-      if (vm.abilityKey === 'deflect' && !attacker.counterTriggered) return null;
-      if (vm.abilityKey === 'brace') return null;
-      if (attacker.v1GroupFailed) return null;
-      const elapsedF = attacker.attackT * 60;
-      const groupInfo = getActiveHitGroup(vm, elapsedF, attacker.v1AirStarted);
-      if (!groupInfo) return null;
-      const { index: groupIndex, group } = groupInfo;
-      if (group.event === 'grappleCapture' || group.event === 'grappleSlam') return null;
-      if ((attacker.v1GroupHitMask & (1 << groupIndex)) !== 0) return null;
-
-      if (move.isBackAttack) {
-        if ((defender.x - attacker.x) * attacker.face > 24) return null;
-      } else if (!vm.isSpinOrTurn && (defender.x - attacker.x) * attacker.face < -22) {
-        return null;
-      }
-
-      const maxReachPx = group.rangeH * STAGE_H + 22;
-      if (Math.abs(defender.x - attacker.x) > maxReachPx) return null;
-
-      // Ground shock only hits grounded/low targets
-      if (group.limb === 'groundShock' && defender.y > 26) return null;
-      if (group.height === 'low' && defender.y > 28) return null;
-
-      // Defensive sidestep / low-profile duck checks
-      if (defender.evade === 'sidestep' && defender.evadeT < 0.22 && group.height === 'high' && !vm.isSpinOrTurn) {
-        return null;
-      }
-      const defVm = this.isV1Controlled(defender) ? this.getV1Move(defender) : null;
-      let defLowProfile =
-        defender.crouching ||
-        defender.evade === 'rollForward' ||
-        defender.evade === 'rollBack';
-      if (defVm?.lowProfileWindowF && defender.attack >= 0) {
-        const defF = defender.attackT * 60;
-        if (defF >= defVm.lowProfileWindowF[0] && defF <= defVm.lowProfileWindowF[1]) {
-          defLowProfile = true;
-        }
-      }
-      if (defLowProfile && group.height === 'high' && defender.y <= 10) {
-        return null;
-      }
-
-      const geometry = resolvePose(attacker, this.phase);
-      const tip =
-        group.limb === 'groundShock'
-          ? { x: attacker.x + attacker.face * group.rangeH * STAGE_H * 0.55, y: FLOOR_Y - 10 }
-          : this.getMoveTip(geometry, attacker.attack, move);
-      const old = attacker.lastTip ?? tip;
-      attacker.lastTip = tip;
-
-      const receiver = resolvePose(defender, this.phase);
-      const targets: Array<[Vec2, Vec2, number]> =
-        group.height === 'low'
-          ? [
-              [receiver.hip, receiver.ka, 13],
-              [receiver.ka, receiver.footA, 13],
-              [receiver.hip, receiver.kb, 13],
-              [receiver.kb, receiver.footB, 13],
-            ]
-          : [
-              [receiver.head, receiver.head, 20],
-              [receiver.chest, receiver.hip, 16],
-              [receiver.hip, receiver.ka, 12],
-            ];
-
-      const pad = vm.ultimate || vm.category === 'special' ? 22 : group.limb.includes('Foot') || group.limb.includes('Knee') ? 13 : 11;
-      for (const [tA, tB, rad] of targets) {
-        const res = closestDistanceBetweenSegments(old, tip, tA, tB);
-        if (res.dist < rad + pad) {
-          return {
-            a: attacker,
-            b: defender,
-            move,
-            point: res.ptA,
-            id: attacker.attack,
-            group,
-            groupIndex,
-          };
-        }
-      }
-
-      // Fallback proximity check within authored rangeH envelope so valid rangeH hits never whiff from slight rig pose angle deltas
-      if (
-        Math.abs(defender.x - attacker.x) <= group.rangeH * STAGE_H &&
-        Math.abs(defender.y - attacker.y) <= (group.height === 'air' ? 98 : 54)
-      ) {
-        const ptY =
-          group.height === 'low'
-            ? FLOOR_Y - defender.y - 24
-            : group.height === 'high'
-            ? FLOOR_Y - defender.y - 138
-            : FLOOR_Y - defender.y - 96;
-        return {
-          a: attacker,
-          b: defender,
-          move,
-          point: { x: (attacker.x + defender.x) * 0.5, y: ptY },
-          id: attacker.attack,
-          group,
-          groupIndex,
-        };
-      }
-      return null;
-    }
-
-    // Legacy / Survival Enemy contact path
-    if (attacker.attack === 59 || attacker.attack === 73) return null;
     if (move.isBackAttack) {
       if ((defender.x - attacker.x) * attacker.face > 18) return null;
     } else if ((defender.x - attacker.x) * attacker.face < -18) {
       return null;
     }
 
+    // C36 Crane Sidestep avoids linear straight punches early, stays vulnerable to wide hooks/kicks/sweeps
     const isLinearPunch = [0, 1, 24, 26, 28, 30, 32, 33, 39, 40, 41, 47, 60, 61, 64, 66, 67].includes(
       attacker.attack
     );
@@ -4183,6 +4040,12 @@ export class WuxiaEngine {
         ]
       : defenderLowDuck && isHighStrike
       ? []
+      : attacker.craneMoveId === 'C31'
+      ? [
+          [receiver.head, receiver.head, 20],
+          [receiver.chest, receiver.hip, 16],
+          [receiver.hip, receiver.ka, 14],
+        ]
       : [
           [receiver.head, receiver.head, 19],
           [receiver.chest, receiver.hip, 14],
@@ -4271,36 +4134,33 @@ export class WuxiaEngine {
     f.aerialDrive = 0;
     f.evade = '';
     f.invulnerable = 0;
-    f.v1TravelRemainingPx = 0;
-    f.v1TravelSpeedPx = 0;
   }
 
   private applyContact(contact: Contact): void {
-    const { a, b, move, point, id, group, groupIndex } = contact;
-    const aVm = a.specialStage < 0 && this.isV1Controlled(a) ? this.getV1Move(a) : null;
+    const { a, b, move, point, id } = contact;
+    const cm = a.specialStage < 0 ? this.getCraneMove(a) : null;
     const hitDir = move.isBackAttack ? -a.face : a.face;
     const frontal = Math.sign(a.x - b.x) === b.face;
-    const isSweep = group ? group.height === 'low' : id === 8 || id === 72 || id === 74;
+    const isSweep = id === 8 || id === 72 || id === 74;
 
-    // C42 Wing Guard Counter: deflects one frontal high/mid non-ultimate hit into pose 98 counter palm
+    // C42 Wing Guard Counter: deflects frontal non-sweep, non-ultimate attack and fires counter palm
     if (
       b.counterActive > 0 &&
       !b.counterTriggered &&
       frontal &&
       a.specialStage < 0 &&
-      !aVm?.ultimate &&
       !isSweep
     ) {
       b.counterTriggered = true;
       b.counterActive = 0;
-      b.deflectCueTimer = 0.35;
+      b.attack = -1;
+      b.cooldown = 0;
       b.invulnerable = Math.max(b.invulnerable, 0.25);
       captureTransitionFrom(a, resolvePose(a, this.phase), 0.05);
       this.cancelDashOnContact(a);
       a.stun = 0.42;
       a.attack = -1;
-      a.v1MoveId = '';
-      a.v1RouteContext = '';
+      a.craneMoveId = '';
       a.contactClampDist = null;
       a.queue = '';
       a.pendingActions = [];
@@ -4331,32 +4191,11 @@ export class WuxiaEngine {
       this.spawnBurst(point.x, point.y, '#88dec4', 18);
       this.audio.playSfx('parry', this.settings.soundEnabled);
       this.announce('Wing Guard Counter!', 1.3);
-      const c42 = V1_MOVES.C42;
-      b.v1MoveId = 'C42';
-      b.v1AirStarted = false;
-      b.v1GroupHitMask = 0;
-      b.v1GroupFailed = false;
-      b.v1TerminalChain = true;
-      this.beginAttack(b, 98);
-      b.attackT = c42.startupF / 60;
+      this.beginCraneMove(b, 'C42', 67, 'Wing Guard Counter', true);
       return;
     }
 
-    const block = b.guard && frontal && (aVm ? aVm.blockable && !isSweep : id !== 8 && id !== 72);
-
-    // M34 Iron Fortress Brace: cuts one frontal high/mid non-ultimate hit by 60% without interrupting stance
-    const braced =
-      !block &&
-      b.braceActive > 0 &&
-      !b.braceConsumed &&
-      frontal &&
-      a.specialStage < 0 &&
-      !aVm?.ultimate &&
-      !isSweep;
-    if (braced) {
-      b.braceConsumed = true;
-      b.braceActive = 0;
-    }
+    const block = b.guard && frontal && (cm ? cm.canBeBlocked && id !== 72 : id !== 8);
 
     // Lock attacker reach onto target contact plane so limbs do not extend past opponent
     const handOffset = Math.round(a.stats.limbScale * 9 + b.stats.torsoScale * 13);
@@ -4378,8 +4217,7 @@ export class WuxiaEngine {
       if (a.specialStage >= 0 && a.specialKind > 0) this.cancelSpecial(a);
       if (a.specialStage < 0) {
         a.attack = -1;
-        a.v1MoveId = '';
-        a.v1RouteContext = '';
+        a.craneMoveId = '';
         a.contactClampDist = null;
         a.queue = '';
         a.pendingActions = [];
@@ -4418,51 +4256,42 @@ export class WuxiaEngine {
       return;
     }
 
-    if (!braced) {
-      captureTransitionFrom(b, resolvePose(b, this.phase), 0.045);
-      this.cancelDashOnContact(b);
-    }
+    captureTransitionFrom(b, resolvePose(b, this.phase), 0.045);
+    this.cancelDashOnContact(b);
 
-    const effPower = group ? group.damage * HP_SCALE : move.power;
-    const effPush = group ? group.knockbackH * STAGE_H * 4.5 : move.push;
+    const effPower = cm ? cm.damage : move.power;
+    const effPush = cm ? cm.push : move.push;
+    const effReaction = cm ? cm.reaction : move.reaction;
 
     const guardDrain =
-      (7 + effPower * 0.95 * (aVm ? 1.0 : a.stats.power)) *
+      (7 + effPower * 0.95 * a.stats.power) *
       (a.style === 0 ? 1.25 : id === 37 ? 1.3 : 1.0);
     const guardBroken = block && b.energy <= guardDrain;
     const blockMult = guardBroken ? 0.48 : block ? (id === 37 ? 0.34 : 0.24) : 1.0;
-    const braceMult = braced ? 0.4 : 1.0;
 
-    let damage: number;
-    if (aVm && group) {
-      const hitIncrement = !block || guardBroken ? 1 : 0;
-      if (hitIncrement) {
-        b.comboHitCount = b.stun > 0 || b.y > 4 ? b.comboHitCount + 1 : 1;
-      }
-      const comboScale = [1.0, 0.9, 0.8, 0.7, 0.65][Math.min(4, Math.max(0, b.comboHitCount - 1))];
-      damage = group.damage * HP_SCALE * comboScale * blockMult * braceMult;
-    } else {
-      damage = effPower * a.stats.power * b.stats.defense * blockMult * braceMult;
-      if (this.isSurvivalEnemy(a) && b === this.fighters[0]) {
-        damage *= clamp(0.62 + this.survivalProgressStep() * 0.03, 0.62, 1.04);
-      }
-      if (a.specialStage >= 0) {
-        const baseSp = STYLE_SPECIAL_DAMAGE[a.style]?.[a.specialKind]?.[a.specialStage] ?? effPower;
-        damage = baseSp * (0.85 + 0.15 * a.stats.special) * blockMult * braceMult;
-        if (!block || guardBroken) a.specialConfirmed = true;
-      } else if (a.focus > 0) {
-        damage *= 1.08;
-      }
+    let damage = effPower * a.stats.power * b.stats.defense * blockMult;
+    if (this.isSurvivalEnemy(a) && b === this.fighters[0]) {
+      damage *= clamp(0.62 + this.survivalProgressStep() * 0.03, 0.62, 1.04);
+    }
+    if (a.specialStage >= 0) {
+      const baseSp = STYLE_SPECIAL_DAMAGE[a.style]?.[a.specialKind]?.[a.specialStage] ?? effPower;
+      damage = baseSp * (0.85 + 0.15 * a.stats.special) * blockMult;
+      if (!block || guardBroken) a.specialConfirmed = true;
+    } else if (a.focus > 0) {
+      damage *= 1.08;
+    }
+    if (a.style === 2 && a.indices[0] % 3 === 0 && id === 2) {
+      damage *= 1.12;
     }
 
-    const isHeavyImpact = guardBroken || effPower >= 15 || a.specialStage >= 0 || Boolean(aVm?.ultimate || aVm?.category === 'special');
+    const isHeavyImpact = guardBroken || effPower >= 15 || a.specialStage >= 0;
     this.rings.push({
       x: point.x,
       y: point.y,
       life: guardBroken ? 0.32 : 0.22,
       maxLife: guardBroken ? 0.32 : 0.22,
-      heavy: guardBroken || braced || effPower >= 13,
-      color: guardBroken ? '#f4976c' : braced ? '#f3cf80' : block ? '#b4d4c7' : '#f6d29c',
+      heavy: guardBroken || effPower >= 13,
+      color: guardBroken ? '#f4976c' : block ? '#b4d4c7' : '#f6d29c',
       angle: Math.random() * Math.PI,
     });
     this.hitSparks.push({
@@ -4471,31 +4300,20 @@ export class WuxiaEngine {
       angle: (hitDir > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.5,
       life: isHeavyImpact ? 0.22 : 0.16,
       maxLife: isHeavyImpact ? 0.22 : 0.16,
-      kind: guardBroken ? 'guardBreak' : block || braced ? 'block' : isHeavyImpact ? 'heavy' : 'light',
-      color: guardBroken ? '#ff9d6e' : braced ? '#f3cf80' : block ? '#9ad4be' : isHeavyImpact ? '#ffe39a' : '#f4cf8e',
+      kind: guardBroken ? 'guardBreak' : block ? 'block' : isHeavyImpact ? 'heavy' : 'light',
+      color: guardBroken ? '#ff9d6e' : block ? '#9ad4be' : isHeavyImpact ? '#ffe39a' : '#f4cf8e',
     });
     if (guardBroken) {
       this.superFlash = Math.max(this.superFlash, 0.24);
     }
 
     b.hp = Math.max(0, b.hp - damage);
-
-    if (aVm && group) {
-      if (!block || guardBroken || group.continueOn === 'hitOrBlock') {
-        a.v1GroupHitMask |= 1 << (groupIndex ?? 0);
-      }
-      a.v1LastHitMoveId = aVm.id;
-      a.v1LastHitConnected = true;
-      a.v1LastHitBlocked = block && !guardBroken;
-      a.v1ComboWindow = 0.65;
-      if (aVm.landingRecovery && a.y > 4 && (!block || guardBroken)) {
-        a.v1LandingPending = true;
-        a.v1LandingMoveId = aVm.id;
-      }
-      if (aVm.tokenGranted === 'sweepFall' && (!block || guardBroken)) {
-        a.sweepTokenTargetUid = b.uid;
-        a.sweepTokenTimer = 28 / 60;
-        a.sweepTokenFromId = aVm.id;
+    if (a.craneMoveId) {
+      a.craneLastHitMoveId = a.craneMoveId;
+      a.craneLastHitConnected = !block || guardBroken;
+      a.craneComboWindow = 0.65;
+      if ((a.craneMoveId === 'C18' || a.craneMoveId === 'C30') && (!block || guardBroken)) {
+        a.sweepCd = 1.4;
       }
     }
 
@@ -4508,14 +4326,30 @@ export class WuxiaEngine {
       a.points += 45;
       if (b.hp <= 0) a.points += 100;
       this.slashLines.push(
-        { x1: point.x - 38, y1: point.y - 34, x2: point.x + 38, y2: point.y + 34, life: 0.24, maxLife: 0.24, color: '#f4976c' },
-        { x1: point.x + 38, y1: point.y - 34, x2: point.x - 38, y2: point.y + 34, life: 0.24, maxLife: 0.24, color: '#8ec5b4' }
+        {
+          x1: point.x - 38,
+          y1: point.y - 34,
+          x2: point.x + 38,
+          y2: point.y + 34,
+          life: 0.24,
+          maxLife: 0.24,
+          color: '#f4976c',
+        },
+        {
+          x1: point.x + 38,
+          y1: point.y - 34,
+          x2: point.x - 38,
+          y2: point.y + 34,
+          life: 0.24,
+          maxLife: 0.24,
+          color: '#8ec5b4',
+        }
       );
       this.spawnBurst(point.x, point.y, '#8ec5b4', 10);
     } else if (block) {
       b.energy = Math.max(0, b.energy - guardDrain);
       b.meter = Math.min(100, b.meter + 3.5);
-      if (a.specialStage < 0 && !aVm?.ultimate) {
+      if (a.specialStage < 0) {
         a.meter = Math.min(100, a.meter + 2.5);
       }
       b.points += 10;
@@ -4523,10 +4357,20 @@ export class WuxiaEngine {
     } else {
       b.points += 5;
       b.meter = Math.min(100, b.meter + 2.5);
-      if (a.specialStage < 0 && !aVm?.ultimate) {
-        const meterGain = effPower >= 15 ? 6.0 : 4.5;
+      if (a.specialStage < 0) {
+        const isRapidHit = id === 34 || id === 35;
+        const meterGain = isRapidHit ? 1.5 : effPower >= 15 ? 6.0 : 4.5;
         a.meter = Math.min(100, a.meter + meterGain);
-        a.points += isSweep ? 35 : move.limb === 'foot' ? 30 : effPower < 10 ? 15 : 25;
+        a.points +=
+          id === 9 || id === 13
+            ? 45
+            : isSweep
+            ? 35
+            : move.limb === 'foot'
+            ? 30
+            : effPower < 10
+            ? 15
+            : 25;
       }
       if (b.hp <= 0) a.points += 100;
     }
@@ -4540,126 +4384,36 @@ export class WuxiaEngine {
     ) {
       this.cancelSpecial(a);
     }
-    if (!braced && b.specialStage >= 0 && b.specialKind > 0) {
+    if (b.specialStage >= 0 && b.specialKind > 0) {
       this.cancelSpecial(b);
     }
 
-    if (!braced) {
-      b.airComboStage = -1;
-      b.kickChainStage = -1;
-      if (b.specialStage < 0) {
-        b.attack = -1;
-        b.v1MoveId = '';
-        b.v1RouteContext = '';
-        b.v1TravelRemainingPx = 0;
-        b.v1TravelSpeedPx = 0;
-        b.crouching = false;
-        b.braceActive = 0;
-        b.counterActive = 0;
-        b.contactClampDist = null;
-        b.queue = '';
-        b.pendingActions = [];
-        b.indices = [0, 0, 0];
-        b.comboChainTimer = 0;
-      }
+    b.airComboStage = -1;
+    b.kickChainStage = -1;
+    if (b.specialStage < 0) {
+      b.attack = -1;
+      b.craneMoveId = '';
+      b.contactClampDist = null;
+      b.queue = '';
+      b.pendingActions = [];
+      b.indices = [0, 0, 0];
+      b.comboChainTimer = 0;
     }
-
-    if (aVm && group) {
-      if (braced) {
-        b.vx = hitDir * effPush * 0.35;
-        b.stun = Math.max(0.08, (group.stunF / 60) * 0.45);
-        this.spawnBurst(point.x, point.y, '#f3cf80', 14);
-        this.audio.playSfx('block', this.settings.soundEnabled);
-        this.announce('Iron Fortress · Braced!', 1.1);
-      } else if (guardBroken) {
-        b.reaction = 'stagger';
-        b.reactionT = 0;
-        b.stun = 1.15;
-        b.vx = hitDir * Math.max(220, effPush * 0.85);
-      } else if (block) {
-        b.reaction = 'stagger';
-        b.reactionT = 0;
-        b.stun = move.blockStun ?? 0.1;
-        b.vx = hitDir * effPush * 0.24;
-      } else {
-        b.reactionT = 0;
-        b.vx = hitDir * effPush;
-        const eff = group.effect;
-        if (b.y > 6) {
-          // Enforce 1-juggle limit once airborne
-          if (!b.v1JuggleLaunched) b.v1JuggleLaunched = true;
-          if (!b.v1JuggleAirHit && eff !== 'knockdown' && eff !== 'fallContinue' && eff !== 'sweep') {
-            b.v1JuggleAirHit = true;
-            b.reaction = 'twist';
-            b.vy = capAirLaunchVy(b.y, 210, 155);
-            b.stun = Math.max(0.32, group.stunF / 60);
-          } else {
-            b.knockdown = true;
-            b.finalLaunch = Boolean(aVm.ultimate);
-            b.vy = Math.min(b.vy, -80);
-            b.reaction = 'fall';
-            b.knockdownStage = 'fall';
-            b.stun = aVm.ultimate ? 68 / 60 : 58 / 60;
-          }
-        } else if (eff === 'flinch') {
-          b.reaction = 'head';
-          b.stun = group.stunF / 60;
-        } else if (eff === 'stagger') {
-          b.reaction = group.height === 'mid' ? 'body' : 'stagger';
-          if (group.height === 'mid') b.gutBend = Math.min(1.4, b.gutBend + 0.35);
-          b.stun = group.stunF / 60;
-        } else if (eff === 'heavyStagger') {
-          b.reaction = 'twist';
-          b.stun = group.stunF / 60;
-        } else if (eff === 'launch') {
-          b.v1JuggleLaunched = true;
-          b.v1JuggleAirHit = false;
-          b.gutBend = 0;
-          b.knockdown = true;
-          b.y = Math.max(1, b.y);
-          b.vy = capAirLaunchVy(b.y, 355, MAX_AIR_APEX_Y);
-          b.reaction = 'launch';
-          b.stun = Math.max(0.55, group.stunF / 60);
-        } else if (eff === 'sweep' || eff === 'fallContinue') {
-          b.gutBend = 0;
-          b.knockdown = false;
-          b.reaction = 'fall';
-          b.knockdownStage = 'fall';
-          b.stun = 63 / 60;
-        } else if (eff === 'knockdown') {
-          b.gutBend = 0;
-          b.finalLaunch = Boolean(aVm.ultimate);
-          if (group.height === 'air' || a.y > 20) {
-            b.knockdown = true;
-            b.y = Math.max(1, b.y);
-            b.vy = capAirLaunchVy(b.y, 240, 145);
-            b.reaction = 'launch';
-            b.stun = Math.max(0.5, aVm.ultimate ? 68 / 60 : 58 / 60);
-          } else {
-            b.knockdown = false;
-            b.reaction = 'fall';
-            b.knockdownStage = 'fall';
-            b.stun = aVm.ultimate ? 68 / 60 : 58 / 60;
-          }
-        }
-      }
-    } else {
-      b.stun = guardBroken
-        ? Math.max(1.15, move.reaction === 'fall' ? 1.58 : 1.15)
-        : block
-        ? move.blockStun ?? 0.095
-        : move.reaction === 'fall'
-        ? 1.58
-        : 0.18;
-      if (b.specialStage >= 0) {
-        b.stun = Math.max(b.stun, effPower < 13 ? 0.28 : 0.4);
-      }
-      b.reaction = guardBroken ? 'stagger' : block ? 'stagger' : move.reaction;
-      b.reactionT = 0;
-      b.vx = guardBroken
-        ? hitDir * Math.max(220, effPush * 0.85)
-        : hitDir * effPush * (block ? 0.22 : 1);
+    b.stun = guardBroken
+      ? Math.max(1.15, effReaction === 'fall' ? 1.58 : 1.15)
+      : block
+      ? move.blockStun ?? 0.095
+      : effReaction === 'fall'
+      ? 1.58
+      : 0.18;
+    if (b.specialStage >= 0) {
+      b.stun = Math.max(b.stun, effPower < 13 ? 0.28 : 0.4);
     }
+    b.reaction = guardBroken ? 'stagger' : block ? 'stagger' : effReaction;
+    b.reactionT = 0;
+    b.vx = guardBroken
+      ? hitDir * Math.max(220, effPush * 0.85)
+      : hitDir * effPush * (block ? 0.22 : 1);
 
     if (a.specialStage >= 0 && !this.specialFinal(a) && !block) {
       const isGutBend = [10, 32, 33, 34, 35].includes(id);
@@ -4689,21 +4443,22 @@ export class WuxiaEngine {
       }
     }
 
-    if (!block && !braced) {
+    if (!block) {
       this.spawnBlood(point.x, point.y, hitDir, effPower);
-      if (id === 33 || aVm?.ultimate) {
+      if (id === 33) {
+        // Strong second rush punch impact burst
         this.rings.push({
           x: point.x,
           y: point.y,
-          life: 0.3,
-          maxLife: 0.3,
+          life: 0.32,
+          maxLife: 0.32,
           heavy: true,
-          color: aVm?.ultimate ? a.auraColor : '#f7c143',
+          color: '#f7c143',
           angle: 0.25,
         });
-        this.spawnBurst(point.x, point.y, aVm?.ultimate ? a.auraColor : '#f7c143', 14);
+        this.spawnBurst(point.x, point.y, '#f7c143', 18);
       }
-      if (a.style === 3 && (a.specialStage >= 0 || aVm?.category === 'special' || aVm?.ultimate)) {
+      if (a.style === 3 && a.specialStage >= 0) {
         this.slashLines.push({
           x1: point.x - hitDir * 38,
           y1: point.y - 32,
@@ -4720,75 +4475,29 @@ export class WuxiaEngine {
         b.hurtLoad >= 24 &&
         b.retreat <= 0 &&
         b.rest <= 0 &&
-        b.specialStage < 0 &&
-        this.isSurvivalEnemy(b)
+        b.specialStage < 0
       ) {
-        b.retreat = 0.38;
+        b.retreat = this.isSurvivalEnemy(b) ? 0.38 : 1.4 + Math.random() * 0.6;
         b.hurtLoad = 0;
       }
     }
 
     b.flash = 0.07;
 
-    if (aVm && group) {
-      if (!braced) {
-        this.hits += 1;
-        this.freeze = guardBroken ? 0.095 : (group.hitStopF ?? (group.damage >= 60 ? 3 : 2)) / 60;
-        this.shake = guardBroken ? 10.5 : aVm.ultimate ? 10 : group.damage >= 70 ? 7.5 : 4.0;
-        this.spawnBurst(
-          point.x,
-          point.y,
-          guardBroken ? '#f4976c' : block ? '#88a595' : '#d6a45b',
-          guardBroken ? 18 : 12
-        );
-        const sfxKey = guardBroken
-          ? 'guardBreak'
-          : block
-          ? 'block'
-          : group.height === 'low'
-          ? 'sweep'
-          : group.limb.includes('Hand') || group.limb.includes('Elbow')
-          ? group.damage >= 60
-            ? 'heavyPunch'
-            : 'punch'
-          : group.damage >= 60
-          ? 'heavyKick'
-          : 'kick';
-        this.audio.playSfx(sfxKey, this.settings.soundEnabled);
-        if (!block && (group.damage >= 75 || b.hp <= 0)) {
-          const painKey = b.gender === 'female' ? 'painFemale' : b.style === 0 ? 'painMountain' : 'painMale';
-          this.audio.playPain(painKey, this.settings.soundEnabled);
-        }
-      }
-      if (!block && a === this.fighters[0]) {
-        this.combo = this.comboTimer > 0 ? this.combo + 1 : 1;
-        this.comboTimer = 1.25;
-        this.progress.bestCombo = Math.max(this.progress.bestCombo, this.combo);
-      }
-      if (a === this.fighters[0] && b !== this.fighters[0] && b.hp > 0) {
-        this.survivalFocusUid = b.uid;
-      }
-      if (this.settings.vibrationEnabled && a === this.fighters[0] && navigator.vibrate) {
-        navigator.vibrate(guardBroken ? 45 : 20);
-      }
-      if (!braced) {
-        if (guardBroken) {
-          this.announce(a === this.fighters[0] ? 'Guard Broken · Wide Open!' : 'Guard Broken!', 1.6);
-          if (a === this.fighters[0]) this.setMpMoveLabel('Guard Break!', 1.6);
-        } else {
-          const label = `${group.label ?? aVm.name} ${block ? 'blocked' : 'landed'}`;
-          if (a === this.fighters[0]) {
-            this.setMpMoveLabel(label, 1.6);
-          } else {
-            this.announce(`Rival · ${label}`);
-          }
-        }
-      }
-      if (this.practice && a === this.fighters[0] && this.combo >= this.challengeGoal && !block) {
-        this.announce(`${this.challengeGoal}-Hit Challenge Cleared!`, 2.0);
-        this.challengeGoal += 2;
-      }
-      return;
+    if (!block && cm && cm.hitEffect === 'knockdown' && cm.reaction !== 'fall') {
+      b.gutBend = 0;
+      b.knockdown = true;
+      b.y = Math.max(1, b.y);
+      b.vy = capAirLaunchVy(b.y, Math.max(b.vy, 235), 145);
+      b.vx = hitDir * Math.max(210, effPush * 0.9);
+      b.stun = Math.max(b.stun, 0.85);
+    } else if (!block && a.craneMoveId === 'C31') {
+      b.gutBend = 0;
+      b.knockdown = true;
+      b.y = Math.max(1, b.y);
+      b.vy = capAirLaunchVy(b.y, 340, MAX_AIR_APEX_Y);
+      b.vx = hitDir * 215;
+      b.stun = Math.max(b.stun, 0.65);
     }
 
     if (!block && (id === 40 || id === 41) && a.specialStage < 0) {
@@ -4799,6 +4508,7 @@ export class WuxiaEngine {
     }
 
     if (!block && (id === 36 || id === 46 || id === 58)) {
+      // Brutal finisher slam (Mountain Back Slam / Falling Crane Heel / Shadow Phantom Heel Drop)
       b.gutBend = 0;
       b.knockdown = true;
       b.finalLaunch = true;
@@ -4824,6 +4534,7 @@ export class WuxiaEngine {
         18
       );
     } else if (!block && id === 55) {
+      // Tiger Crimson Roar Blast: double crimson/gold shockwaves & ferocious launch
       b.gutBend = 0;
       b.knockdown = true;
       b.y = Math.max(1, b.y);
@@ -4831,27 +4542,47 @@ export class WuxiaEngine {
       b.vx = hitDir * 440;
       b.stun = Math.max(b.stun, 0.85);
       this.rings.push(
-        { x: point.x, y: point.y, life: 0.36, maxLife: 0.36, heavy: true, color: '#ff7048', angle: 0.1 },
-        { x: point.x, y: point.y, life: 0.28, maxLife: 0.28, heavy: true, color: '#f7c143', angle: -0.3 }
+        {
+          x: point.x,
+          y: point.y,
+          life: 0.36,
+          maxLife: 0.36,
+          heavy: true,
+          color: '#ff7048',
+          angle: 0.1,
+        },
+        {
+          x: point.x,
+          y: point.y,
+          life: 0.28,
+          maxLife: 0.28,
+          heavy: true,
+          color: '#f7c143',
+          angle: -0.3,
+        }
       );
       this.spawnBurst(point.x, point.y, '#ff7048', 22);
     } else if (!block && id === 20) {
+      // Rising Ascent Kick: lifts defender cleanly to face height so attacker fights eye-to-eye
       b.y = Math.max(1, b.y);
       b.vy = capAirLaunchVy(b.y, Math.max(b.vy, 345), 125);
       b.vx = hitDir * 70;
       b.stun = Math.max(b.stun, 0.42);
       b.knockdown = false;
     } else if (!block && (id === 21 || id === 22)) {
+      // Rapid airborne face kicks hold defender cleanly at attacker face level
       b.y = Math.max(1, b.y);
       b.vy = capAirLaunchVy(b.y, Math.max(b.vy, 145), 135);
       b.vx = hitDir * 55;
       b.stun = Math.max(b.stun, 0.28);
     } else if (!block && id === 23) {
+      // 3rd rapid face kick finisher launches opponent away as gravity resumes
       b.knockdown = true;
       b.y = Math.max(1, b.y);
       b.vy = capAirLaunchVy(b.y, 240, 155);
       b.vx = hitDir * 390;
     } else if (!block && id === 47) {
+      // Dash Torso Punch: blasts rival across the arena with massive knockback
       a.dash = 0;
       a.vx = hitDir * 45;
       b.gutBend = 0;
@@ -4860,18 +4591,36 @@ export class WuxiaEngine {
       b.vy = capAirLaunchVy(b.y, 295, 155);
       b.vx = hitDir * 470;
       b.stun = Math.max(b.stun, 0.78);
-      this.rings.push({ x: point.x, y: point.y, life: 0.3, maxLife: 0.3, heavy: true, color: '#f7c143', angle: 0.15 });
+      this.rings.push({
+        x: point.x,
+        y: point.y,
+        life: 0.3,
+        maxLife: 0.3,
+        heavy: true,
+        color: '#f7c143',
+        angle: 0.15,
+      });
       this.spawnBurst(point.x, point.y, '#f7c143', 14);
     } else if (!block && id === 51) {
+      // Spinning Face Kick Finisher: sends rival flying across the stage
       b.gutBend = 0;
       b.knockdown = true;
       b.y = Math.max(1, b.y);
       b.vy = capAirLaunchVy(b.y, 315, MAX_AIR_APEX_Y);
       b.vx = hitDir * 485;
       b.stun = Math.max(b.stun, 0.82);
-      this.rings.push({ x: point.x, y: point.y, life: 0.32, maxLife: 0.32, heavy: true, color: '#e59ac7', angle: -0.2 });
+      this.rings.push({
+        x: point.x,
+        y: point.y,
+        life: 0.32,
+        maxLife: 0.32,
+        heavy: true,
+        color: '#e59ac7',
+        angle: -0.2,
+      });
       this.spawnBurst(point.x, point.y, '#f2d07d', 16);
     } else if (!block && (id === 6 || id === 42) && a.specialStage < 0) {
+      // Uppercut sends receiver flying back in a stretched curved-spine trajectory
       b.gutBend = 0;
       b.knockdown = true;
       b.y = Math.max(1, b.y);
@@ -4895,6 +4644,7 @@ export class WuxiaEngine {
         b.stun = Math.max(b.stun, 0.95);
       }
     } else if (!block && b.y > 0 && a.specialStage < 0) {
+      // Natural juggle bounce on mid-air combo hits under accurate gravity (never ratchets upward endlessly)
       b.vy = capAirLaunchVy(b.y, Math.max(b.vy, move.limb === 'foot' ? 175 : 145), 150);
     }
 
@@ -4904,7 +4654,15 @@ export class WuxiaEngine {
       b.knockdown = true;
       b.y = Math.max(1, b.y);
       this.cracks.push({ x: b.x, y: FLOOR_Y + 2, life: 1.8, maxLife: 1.8, scale: 1.4 });
-      this.rings.push({ x: b.x, y: FLOOR_Y - 3, life: 0.25, maxLife: 0.25, heavy: true, color: '#ef927c', angle: 0 });
+      this.rings.push({
+        x: b.x,
+        y: FLOOR_Y - 3,
+        life: 0.25,
+        maxLife: 0.25,
+        heavy: true,
+        color: '#ef927c',
+        angle: 0,
+      });
     }
 
     if (!block && a === this.fighters[0]) {
@@ -5248,7 +5006,7 @@ export class WuxiaEngine {
       drawContactShadow(ctx, this.assets.shadow, f, g);
 
       const auraIntensity =
-        f.specialStage >= 0 || this.isV1UltimateActive(f)
+        f.specialStage >= 0
           ? 0.95
           : f.focus > 0
           ? 0.65
@@ -5262,7 +5020,7 @@ export class WuxiaEngine {
       }
 
       drawFluidFighter(ctx, f, g, f.color, f.rimColor, f.sashColor, f.face, f.gender, 1.0, undefined, undefined, undefined, this.phase);
-      drawFighterOverlays(ctx, f, g, this.phase, this.specialFinal(f) || this.isV1UltimateActive(f));
+      drawFighterOverlays(ctx, f, g, this.phase, this.specialFinal(f));
       ctx.restore();
 
       // Floating mini HP bar for multi-enemy Survival waves
@@ -5295,7 +5053,7 @@ export class WuxiaEngine {
     }
 
     // 5. Cinematic letterbox bars during KO or Final Super + Survival level banner
-    const inFinalSuper = this.fighters.some((f) => this.specialFinal(f) || this.isV1UltimateActive(f));
+    const inFinalSuper = this.fighters.some((f) => this.specialFinal(f));
     if (this.koTime > 0 || inFinalSuper) {
       ctx.save();
       ctx.fillStyle = 'rgba(12, 16, 20, 0.92)';
