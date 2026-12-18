@@ -373,35 +373,222 @@ function drawClothRibbon(
   ctx.restore();
 }
 
+function traceTaperedBonePolygon(
+  ctx: CanvasRenderingContext2D,
+  a: Vec2,
+  b: Vec2,
+  rA: number,
+  rB: number
+): void {
+  const dir = normV(subV(b, a));
+  if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) return;
+  const n = { x: -dir.y, y: dir.x };
+  const angle = Math.atan2(dir.y, dir.x);
+  ctx.beginPath();
+  ctx.moveTo(a.x + n.x * rA, a.y + n.y * rA);
+  ctx.lineTo(b.x + n.x * rB, b.y + n.y * rB);
+  ctx.arc(b.x, b.y, rB, angle + Math.PI * 0.5, angle - Math.PI * 0.5, true);
+  ctx.lineTo(a.x - n.x * rA, a.y - n.y * rA);
+  ctx.arc(a.x, a.y, rA, angle - Math.PI * 0.5, angle + Math.PI * 0.5, true);
+  ctx.closePath();
+}
+
+function drawTigerLegStripes(
+  ctx: CanvasRenderingContext2D,
+  hip: Vec2,
+  knee: Vec2,
+  foot: Vec2,
+  radii: readonly [number, number, number],
+  stripeColor: string
+): void {
+  ctx.save();
+  traceTaperedBonePolygon(ctx, hip, knee, radii[0], radii[1]);
+  ctx.clip();
+  ctx.strokeStyle = stripeColor;
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  const dir1 = normV(subV(knee, hip));
+  const n1 = { x: -dir1.y, y: dir1.x };
+  for (const t of [0.22, 0.48, 0.74]) {
+    const p = lerpV(hip, knee, t);
+    const tilt = t === 0.48 ? -3 : 3;
+    ctx.beginPath();
+    ctx.moveTo(p.x - n1.x * 16, p.y - n1.y * 16 - tilt);
+    ctx.quadraticCurveTo(p.x, p.y + 3, p.x + n1.x * 16, p.y + n1.y * 16 + tilt);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.save();
+  traceTaperedBonePolygon(ctx, knee, foot, radii[1], radii[2]);
+  ctx.clip();
+  ctx.strokeStyle = stripeColor;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  const dir2 = normV(subV(foot, knee));
+  const n2 = { x: -dir2.y, y: dir2.x };
+  for (const t of [0.26, 0.56]) {
+    const p = lerpV(knee, foot, t);
+    ctx.beginPath();
+    ctx.moveTo(p.x - n2.x * 13, p.y - n2.y * 13 + 2);
+    ctx.quadraticCurveTo(p.x, p.y - 2, p.x + n2.x * 13, p.y + n2.y * 13 - 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTigerTorsoStripes(
+  ctx: CanvasRenderingContext2D,
+  g: Pose,
+  gender: 'male' | 'female',
+  direction: number,
+  styleId: number,
+  stripeColor: string
+): void {
+  ctx.save();
+  traceFluidTorso(ctx, g, gender, direction, styleId, 0);
+  ctx.clip();
+  ctx.strokeStyle = stripeColor;
+  ctx.lineCap = 'round';
+
+  const spine = normV(subV(g.neck, g.hip));
+  const n = { x: -spine.y * direction, y: spine.x * direction };
+  const bands: Array<[Vec2, number, number]> = [
+    [lerpV(g.waist, g.chest, 0.72), 4.0, 22],
+    [lerpV(g.waist, g.chest, 0.34), 3.6, 20],
+    [lerpV(g.hip, g.waist, 0.75), 3.4, 18],
+    [lerpV(g.hip, g.waist, 0.28), 3.4, 18],
+  ];
+  for (let i = 0; i < bands.length; i++) {
+    const [pt, lw, span] = bands[i];
+    const dirSide = i % 2 === 0 ? 1 : -1;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(pt.x - n.x * span, pt.y - n.y * span - 4 * dirSide);
+    ctx.quadraticCurveTo(pt.x + spine.x * 3, pt.y + spine.y * 3, pt.x + n.x * span, pt.y + n.y * span + 5 * dirSide);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 /**
- * Draw long flowing split Wuxia garment panels (front & rear separated by high side slit)
- * in a single style color (plus optional white piping trim for The Crane).
+ * Draw style-tailored tunic/hakama/coat robe garment panels between waist and two Verlet hem chains.
  */
-function drawSplitGarmentPanels(
+function drawFloatyTunicFabric(
   ctx: CanvasRenderingContext2D,
   f: Fighter,
-  garmentColor: string,
+  g: Pose,
+  color: string,
+  trimColor: string,
+  alpha: number,
+  styleId = 0
+): void {
+  if (f.hemLeft.length < 3 || f.hemRight.length < 3) return;
+  ctx.save();
+  ctx.globalAlpha = 0.94 * alpha;
+  ctx.fillStyle = color;
+
+  const waist = lerpV(g.hip, g.waist, 0.45);
+  const hl = f.hemLeft;
+  const hr = f.hemRight;
+  const tipL = hl[hl.length - 1];
+  const tipR = hr[hr.length - 1];
+  const midTip = {
+    x: (tipL.x + tipR.x) * 0.5,
+    y: Math.max(tipL.y, tipR.y) + (styleId === 3 ? 13 : styleId === 0 ? 6 : 7),
+  };
+  const waistSpread = styleId === 0 ? 16 : styleId === 2 ? 13 : 11;
+
+  ctx.beginPath();
+  ctx.moveTo(waist.x - waistSpread, waist.y);
+  for (let i = 1; i < hl.length; i++) {
+    const mid = lerpV(hl[i - 1], hl[i], 0.5);
+    ctx.quadraticCurveTo(hl[i - 1].x, hl[i - 1].y, mid.x, mid.y);
+  }
+  ctx.lineTo(tipL.x, tipL.y);
+  if (styleId === 2) {
+    // Tiger: fierce jagged wolf-tooth martial garment hem
+    const q1 = lerpV(tipL, tipR, 0.25);
+    const q2 = lerpV(tipL, tipR, 0.5);
+    const q3 = lerpV(tipL, tipR, 0.75);
+    ctx.lineTo(q1.x, q1.y + 9);
+    ctx.lineTo(q2.x, q2.y - 5);
+    ctx.lineTo(q3.x, q3.y + 10);
+    ctx.lineTo(tipR.x, tipR.y);
+  } else if (styleId === 3) {
+    // Shadow: split pointed shinobi garment tail-coat
+    ctx.lineTo(lerp(tipL.x, tipR.x, 0.36), midTip.y + 5);
+    ctx.lineTo(midTip.x, Math.min(tipL.y, tipR.y) - 11);
+    ctx.lineTo(lerp(tipL.x, tipR.x, 0.64), midTip.y + 5);
+    ctx.lineTo(tipR.x, tipR.y);
+  } else {
+    ctx.quadraticCurveTo(midTip.x, midTip.y, tipR.x, tipR.y);
+  }
+  for (let i = hr.length - 1; i >= 1; i--) {
+    const mid = lerpV(hr[i], hr[i - 1], 0.5);
+    ctx.quadraticCurveTo(hr[i].x, hr[i].y, mid.x, mid.y);
+  }
+  ctx.lineTo(waist.x + waistSpread, waist.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tiger pattern fabric stripes across garment skirt
+  if (styleId === 2) {
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = '#1f120b';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    for (let i = 1; i < hl.length - 1; i += 2) {
+      ctx.beginPath();
+      ctx.moveTo(hl[i].x - 10, hl[i].y - 3);
+      ctx.quadraticCurveTo((hl[i].x + hr[i].x) * 0.5, (hl[i].y + hr[i].y) * 0.5 + 4, hr[i].x + 10, hr[i].y + 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Style garment hem trim line + center pleat fold
+  ctx.strokeStyle = trimColor;
+  ctx.lineWidth = styleId === 0 ? 2.6 : 1.9;
+  ctx.globalAlpha = 0.78 * alpha;
+  ctx.beginPath();
+  ctx.moveTo(tipL.x, tipL.y);
+  if (styleId === 2) {
+    const q1 = lerpV(tipL, tipR, 0.25);
+    const q2 = lerpV(tipL, tipR, 0.5);
+    const q3 = lerpV(tipL, tipR, 0.75);
+    ctx.lineTo(q1.x, q1.y + 9);
+    ctx.lineTo(q2.x, q2.y - 5);
+    ctx.lineTo(q3.x, q3.y + 10);
+    ctx.lineTo(tipR.x, tipR.y);
+  } else if (styleId === 3) {
+    ctx.lineTo(lerp(tipL.x, tipR.x, 0.36), midTip.y + 5);
+    ctx.lineTo(midTip.x, Math.min(tipL.y, tipR.y) - 11);
+    ctx.lineTo(lerp(tipL.x, tipR.x, 0.64), midTip.y + 5);
+    ctx.lineTo(tipR.x, tipR.y);
+  } else {
+    ctx.quadraticCurveTo(midTip.x, midTip.y, tipR.x, tipR.y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw Crane's Chinese long split red cheongsam panels (front & rear separated by high side slit).
+ */
+function drawSplitGarnetPanels(
+  ctx: CanvasRenderingContext2D,
+  f: Fighter,
+  g: Pose,
+  garnetColor: string,
   trimColor: string,
   direction: number,
-  alpha: number,
-  styleId: number
+  alpha: number
 ): void {
-  const isMountain = styleId === 0;
-  const isTiger = styleId === 2;
-  const isShadow = styleId === 3;
   const panels: Array<{ nodes: SashNode[]; col: string; baseW: number; tipW: number }> = [
-    {
-      nodes: f.hemRight,
-      col: shiftHexColor(garmentColor, -0.24),
-      baseW: isMountain ? 5.6 : isShadow ? 4.8 : 5.0,
-      tipW: isMountain ? 11.2 : isShadow ? 9.4 : 10.2,
-    },
-    {
-      nodes: f.hemLeft,
-      col: garmentColor,
-      baseW: isMountain ? 6.2 : isShadow ? 5.2 : 5.6,
-      tipW: isMountain ? 12.2 : isShadow ? 10.2 : 11.2,
-    },
+    { nodes: f.hemRight, col: shiftHexColor(garnetColor, -0.22), baseW: 6.4, tipW: 12.8 },
+    { nodes: f.hemLeft, col: garnetColor, baseW: 7.2, tipW: 13.8 },
   ];
 
   for (const p of panels) {
@@ -431,7 +618,7 @@ function drawSplitGarmentPanels(
       ctx.quadraticCurveTo(frontPts[i - 1].x, frontPts[i - 1].y, m.x, m.y);
     }
     const tip = p.nodes[p.nodes.length - 1];
-    ctx.lineTo(tip.x + direction * (isShadow ? 4 : 2), tip.y + (isShadow ? 5 : 0));
+    ctx.lineTo(tip.x + direction * 2, tip.y);
     for (let i = backPts.length - 1; i >= 1; i--) {
       const m = lerpV(backPts[i], backPts[i - 1], 0.5);
       ctx.quadraticCurveTo(backPts[i].x, backPts[i].y, m.x, m.y);
@@ -440,241 +627,21 @@ function drawSplitGarmentPanels(
     ctx.closePath();
     ctx.fill();
 
-    // Subtle tonal tiger-weave bands on Tiger garment panels only
-    if (isTiger) {
-      ctx.save();
-      ctx.clip();
-      ctx.strokeStyle = shiftHexColor(garmentColor, -0.45);
-      ctx.lineWidth = 2.6;
-      ctx.lineCap = 'round';
-      for (let i = 1; i < p.nodes.length - 1; i += 2) {
-        ctx.beginPath();
-        ctx.moveTo(frontPts[i].x, frontPts[i].y);
-        ctx.quadraticCurveTo(p.nodes[i].x, p.nodes[i].y + 2, backPts[i].x, backPts[i].y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // Crisp split seam & hem piping
+    // Gold cheongsam slit & bottom hem piping
     ctx.strokeStyle = trimColor;
-    ctx.lineWidth = isMountain ? 1.8 : 1.5;
-    ctx.globalAlpha = 0.82 * alpha;
+    ctx.lineWidth = 1.4;
+    ctx.globalAlpha = 0.72 * alpha;
     ctx.beginPath();
     ctx.moveTo(frontPts[0].x, frontPts[0].y);
     for (let i = 1; i < frontPts.length; i++) {
       const m = lerpV(frontPts[i - 1], frontPts[i], 0.5);
       ctx.quadraticCurveTo(frontPts[i - 1].x, frontPts[i - 1].y, m.x, m.y);
     }
-    ctx.lineTo(tip.x + direction * (isShadow ? 4 : 2), tip.y + (isShadow ? 5 : 0));
+    ctx.lineTo(tip.x + direction * 2, tip.y);
     ctx.lineTo(backPts[backPts.length - 1].x, backPts[backPts.length - 1].y);
     ctx.stroke();
     ctx.restore();
   }
-}
-
-/**
- * Draw sleeveless long Wuxia garment covering the torso (chest, waist, hips)
- * while leaving the fighter's black neck, shoulders, and arms exposed outside the armholes.
- * - Crane (1): Full Red qipao/cheongsam bodice + white Mandarin collar & frog-button piping.
- * - Mountain (0): Full Blue sleeveless martial tunic with deep V-lapel over black chest.
- * - Tiger (2): Full Amber-Orange sleeveless gi with crossed V-lapel.
- * - Shadow (3): Full Jade-Teal sleeveless shinobi tunic with cowl & cross-straps.
- */
-function drawSleevelessTorsoGarment(
-  ctx: CanvasRenderingContext2D,
-  g: Pose,
-  gender: 'male' | 'female',
-  direction: number,
-  styleId: number,
-  garmentColor: string,
-  trimColor: string,
-  bodyBlack: string
-): void {
-  const isFem = gender === 'female' || styleId === 1;
-  const spine1 = normV(subV(g.waist, g.hip));
-  const spine2 = normV(subV(g.chest, g.waist));
-  const spine3 = normV(subV(g.neck, g.chest));
-  const nHip = { x: -spine1.y, y: spine1.x };
-  const nWaist = { x: -spine2.y, y: spine2.x };
-  const nChest = { x: -spine3.y, y: spine3.x };
-
-  const fHip = scaleV(nHip, direction);
-  const bHip = scaleV(nHip, -direction);
-  const fWaist = scaleV(nWaist, direction);
-  const bWaist = scaleV(nWaist, -direction);
-  const fChest = scaleV(nChest, direction);
-  const bChest = scaleV(nChest, -direction);
-  const downDir = scaleV(spine1, -1);
-
-  if (isFem) {
-    // Crane: Classic Red qipao/cheongsam covering bust, waist, and hips + White trim
-    const expand = 0.7;
-    const collarCenter = lerpV(g.chest, g.neck, 0.74);
-    const hFront = addV(g.hip, scaleV(fHip, 11.4 + expand));
-    const wFront = addV(g.waist, scaleV(fWaist, 5.8 + expand));
-    const underBust = addV(lerpV(g.waist, g.chest, 0.32), scaleV(fWaist, 10.2 + expand));
-    const bustApex = addV(lerpV(g.waist, g.chest, 0.66), scaleV(fChest, 23.5 + expand));
-    const upperChest = addV(g.chest, scaleV(fChest, 12.6 + expand));
-    const collarFront = addV(collarCenter, scaleV(fChest, 7.6 + expand));
-    const collarBack = addV(collarCenter, scaleV(bChest, 7.2 + expand));
-    const chestBack = addV(g.chest, scaleV(bChest, 10.2 + expand));
-    const waistBack = addV(g.waist, scaleV(bWaist, 5.4 + expand));
-    const gluteCtrl = addV(lerpV(g.waist, g.hip, 0.5), scaleV(bHip, 15.5 + expand));
-    const gluteApex = addV(lerpV(g.waist, g.hip, 0.86), scaleV(bHip, 23.8 + expand));
-    const hipLowBack = addV(addV(g.hip, scaleV(downDir, 8.6 + expand)), scaleV(bHip, 16.4 + expand));
-    const hipBottom = addV(g.hip, scaleV(downDir, 12.2 + expand));
-
-    ctx.save();
-    ctx.fillStyle = garmentColor;
-    ctx.beginPath();
-    ctx.moveTo(hFront.x, hFront.y);
-    ctx.quadraticCurveTo(wFront.x, wFront.y, underBust.x, underBust.y);
-    ctx.quadraticCurveTo(bustApex.x, bustApex.y, upperChest.x, upperChest.y);
-    ctx.lineTo(collarFront.x, collarFront.y);
-    ctx.lineTo(collarBack.x, collarBack.y);
-    ctx.quadraticCurveTo(chestBack.x, chestBack.y, waistBack.x, waistBack.y);
-    ctx.quadraticCurveTo(gluteCtrl.x, gluteCtrl.y, gluteApex.x, gluteApex.y);
-    ctx.quadraticCurveTo(hipLowBack.x, hipLowBack.y, hipBottom.x, hipBottom.y);
-    ctx.quadraticCurveTo(
-      addV(hFront, scaleV(downDir, 6 + expand)).x,
-      addV(hFront, scaleV(downDir, 6 + expand)).y,
-      hFront.x,
-      hFront.y
-    );
-    ctx.closePath();
-    ctx.fill();
-
-    // Red Mandarin collar band + crisp white piping & frog-button chest trim
-    const neckUp = normV(subV(g.neck, g.chest));
-    const collarTopFront = addV(collarFront, scaleV(neckUp, 4.2));
-    const collarTopBack = addV(collarBack, scaleV(neckUp, 4.2));
-    ctx.fillStyle = garmentColor;
-    ctx.beginPath();
-    ctx.moveTo(collarFront.x, collarFront.y);
-    ctx.lineTo(collarTopFront.x, collarTopFront.y);
-    ctx.lineTo(collarTopBack.x, collarTopBack.y);
-    ctx.lineTo(collarBack.x, collarBack.y);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = trimColor;
-    ctx.lineWidth = 1.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(collarTopFront.x, collarTopFront.y);
-    ctx.lineTo(collarTopBack.x, collarTopBack.y);
-    ctx.stroke();
-
-    // Diagonal qipao lapel piping & delicate white frog knots
-    const lapelMid = addV(lerpV(g.chest, g.waist, 0.25), scaleV(fChest, 9.4));
-    const lapelSide = addV(lerpV(g.waist, g.chest, 0.35), scaleV(fWaist, 4.2));
-    ctx.beginPath();
-    ctx.moveTo(collarFront.x, collarFront.y);
-    ctx.quadraticCurveTo(lapelMid.x, lapelMid.y, lapelSide.x, lapelSide.y);
-    ctx.stroke();
-
-    for (const t of [0.22, 0.54, 0.84]) {
-      const k = lerpV(collarFront, lapelSide, t);
-      ctx.fillStyle = trimColor;
-      ctx.beginPath();
-      ctx.arc(k.x + fChest.x * 1.1, k.y, 1.45, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-    return;
-  }
-
-  // Male sleeveless long garments: 0 = Mountain (Blue), 2 = Tiger (Orange), 3 = Shadow (Jade-Teal)
-  const expand = styleId === 0 ? 1.1 : 0.75;
-  const rHip = (styleId === 0 ? 13.8 : styleId === 3 ? 8.8 : 10.6) + expand;
-  const rWaist = (styleId === 0 ? 11.8 : styleId === 3 ? 7.0 : 8.8) + expand;
-  const rChest = (styleId === 0 ? 18.8 : styleId === 3 ? 11.4 : 14.6) + expand;
-  const rCollar = (styleId === 0 ? 10.4 : styleId === 3 ? 7.4 : 8.8) + expand;
-  const pecBump = (styleId === 0 ? 1.3 : styleId === 2 ? 0.6 : 0) + expand * 0.1;
-
-  const collarCenter = lerpV(g.chest, g.neck, styleId === 3 ? 0.82 : 0.62);
-  const hFront = addV(g.hip, scaleV(fHip, rHip));
-  const hBack = addV(g.hip, scaleV(bHip, rHip * 0.98));
-  const wFront = addV(g.waist, scaleV(fWaist, rWaist));
-  const wBack = addV(g.waist, scaleV(bWaist, rWaist * 0.95));
-  const cFront = addV(g.chest, scaleV(fChest, rChest + pecBump));
-  const cBack = addV(g.chest, scaleV(bChest, rChest * 0.95));
-  const colFront = addV(collarCenter, scaleV(fChest, rCollar));
-  const colBack = addV(collarCenter, scaleV(bChest, rCollar * 0.92));
-  const hBottom = addV(g.hip, scaleV(downDir, rHip * 0.92));
-
-  ctx.save();
-  ctx.fillStyle = garmentColor;
-  ctx.beginPath();
-  ctx.moveTo(hFront.x, hFront.y);
-  ctx.quadraticCurveTo(wFront.x, wFront.y, cFront.x, cFront.y);
-  ctx.lineTo(colFront.x, colFront.y);
-  ctx.lineTo(colBack.x, colBack.y);
-  ctx.lineTo(cBack.x, cBack.y);
-  ctx.quadraticCurveTo(wBack.x, wBack.y, hBack.x, hBack.y);
-  ctx.quadraticCurveTo(hBottom.x, hBottom.y, hFront.x, hFront.y);
-  ctx.closePath();
-  ctx.fill();
-
-  if (styleId === 0 || styleId === 2) {
-    // Sleeveless V-neck chest opening revealing solid black upper body + crossed martial lapels
-    const vApex = addV(lerpV(g.chest, g.waist, styleId === 0 ? 0.28 : 0.24), scaleV(fChest, 2.5));
-    const vTopF = addV(collarCenter, scaleV(fChest, styleId === 0 ? 5.8 : 4.8));
-    const vTopB = addV(collarCenter, scaleV(bChest, styleId === 0 ? 1.8 : 1.4));
-
-    ctx.fillStyle = bodyBlack;
-    ctx.beginPath();
-    ctx.moveTo(vTopF.x, vTopF.y - 1);
-    ctx.lineTo(vTopB.x, vTopB.y - 1);
-    ctx.lineTo(vApex.x, vApex.y);
-    ctx.closePath();
-    ctx.fill();
-
-    // Tonal single-color crossed martial lapel bands
-    ctx.strokeStyle = trimColor;
-    ctx.lineWidth = styleId === 0 ? 2.6 : 2.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(vTopF.x, vTopF.y);
-    ctx.lineTo(vApex.x, vApex.y);
-    ctx.lineTo(lerpV(g.waist, g.chest, 0.28).x - fWaist.x * 2.5, lerpV(g.waist, g.chest, 0.28).y);
-    ctx.moveTo(vTopB.x, vTopB.y);
-    ctx.lineTo(vApex.x, vApex.y);
-    ctx.stroke();
-
-    // Subtle shaded back-panel fold for Mountain & Tiger sleeveless vest depth
-    ctx.strokeStyle = shiftHexColor(garmentColor, -0.35);
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(colBack.x, colBack.y);
-    ctx.lineTo(cBack.x, cBack.y);
-    ctx.quadraticCurveTo(wBack.x, wBack.y, hBack.x, hBack.y);
-    ctx.stroke();
-  } else if (styleId === 3) {
-    // Shadow: High Jade-Teal sleeveless shinobi cowl & crossed chest straps
-    const neckUp = normV(subV(g.neck, g.chest));
-    ctx.fillStyle = garmentColor;
-    ctx.beginPath();
-    ctx.moveTo(colFront.x, colFront.y);
-    ctx.lineTo(colFront.x + neckUp.x * 4, colFront.y + neckUp.y * 4);
-    ctx.lineTo(colBack.x + neckUp.x * 5, colBack.y + neckUp.y * 5);
-    ctx.lineTo(colBack.x, colBack.y);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = trimColor;
-    ctx.lineWidth = 1.8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(colFront.x, colFront.y);
-    ctx.lineTo(wBack.x, wBack.y);
-    ctx.moveTo(colBack.x, colBack.y);
-    ctx.lineTo(wFront.x, wFront.y);
-    ctx.stroke();
-  }
-
-  ctx.restore();
 }
 
 function shiftHexColor(hex: string, factor: number): string {
@@ -740,10 +707,8 @@ export function drawFightingAura(
 }
 
 /**
- * Render the fluid 1-figure Wuxia martial artist:
- * - Main body (head, torso, arms, legs, hands, feet) is ALWAYS 100% solid black silhouette.
- * - Enemies render as pure black silhouettes while preserving male/female anatomy.
- * - MP wears flowing long split colored garments & strict single-color attachments.
+ * Render the fluid 1-figure Wuxia martial artist with crisp articulated limbs,
+ * curved torso spine, style-distinct muscularity / feminine silhouette, floaty fabric, and flowing sashes.
  */
 export function drawFluidFighter(
   ctx: CanvasRenderingContext2D,
@@ -757,11 +722,11 @@ export function drawFluidFighter(
   alpha = 1.0,
   styleOverride?: number,
   headbandOverride?: string,
-  nakedOverride?: boolean,
-  phase = 0
+  nakedOverride?: boolean
 ): void {
   const styleId = styleOverride ?? (f ? f.style : gender === 'female' ? 1 : 2);
-  const attachColor = headbandOverride ?? (f ? f.headbandColor : sashColor);
+  const headbandColor = headbandOverride ?? (f ? f.headbandColor : sashColor);
+  const backColor = shiftHexColor(baseColor, -0.24);
   const isGhost = alpha < 0.9;
   const isFem = gender === 'female' || styleId === 1;
   const isNaked = Boolean(nakedOverride ?? f?.naked);
@@ -783,31 +748,50 @@ export function drawFluidFighter(
   const outAlpha = ctx.globalAlpha * alpha;
   ctx.globalAlpha = outAlpha;
 
-  // Main body is ALWAYS 100% solid black silhouette (#0b0b0d), back limbs slightly deeper (#060608)
-  const bodyBlack = isGhost ? baseColor : '#0b0b0d';
-  const bodyBackBlack = isGhost ? shiftHexColor(baseColor, -0.24) : '#060608';
-  // Crane allows red mixed ONLY with white; other styles use strict single color + tonal shade
-  const garmentTrim = styleId === 1 ? '#ffffff' : shiftHexColor(baseColor, 0.24);
+  const isFlash = f ? f.flash > 0 && !isGhost : false;
+  // Sleeveless skin/ink contrast for Crane (1), Mountain (0, sleeveless brawler), and Tiger (2, sleeveless gi)
+  const limbColor = isNaked
+    ? baseColor
+    : isFem
+    ? '#1e242c'
+    : styleId === 0
+    ? '#262b33'
+    : styleId === 2
+    ? '#2b1e1d'
+    : baseColor;
+  const limbBackColor = isNaked
+    ? backColor
+    : isFem
+    ? '#141920'
+    : styleId === 0
+    ? '#1b1f26'
+    : styleId === 2
+    ? '#1f1514'
+    : backColor;
+  const armFrontColor = styleId === 3 && !isNaked ? baseColor : limbColor;
+  const armBackColor = styleId === 3 && !isNaked ? backColor : limbBackColor;
+  const legFrontColor = styleId === 1 && !isNaked ? limbColor : baseColor;
+  const legBackColor = styleId === 1 && !isNaked ? limbBackColor : backColor;
 
   // 1. Flowing Double-Tail Waist Sash, Headband / Ponytail (behind figure)
   if (f && !isGhost) {
     if (!isNaked) {
       const sashBaseW = styleId === 0 ? 6.4 : styleId === 1 ? 4.8 : styleId === 3 ? 4.6 : 5.2;
-      drawClothRibbon(ctx, f.waistSash, attachColor, sashBaseW, 1.5, 0.96 * outAlpha);
-      drawClothRibbon(ctx, f.waistSashB, shiftHexColor(attachColor, -0.2), sashBaseW * 0.85, 1.1, 0.92 * outAlpha);
+      drawClothRibbon(ctx, f.waistSash, sashColor, sashBaseW, 1.5, 0.96 * outAlpha);
+      drawClothRibbon(ctx, f.waistSashB, shiftHexColor(sashColor, -0.18), sashBaseW * 0.85, 1.1, 0.9 * outAlpha);
     }
     if (isFem) {
-      drawClothRibbon(ctx, f.ponytail, bodyBlack, 5.4, 1.5, 0.98 * outAlpha);
+      drawClothRibbon(ctx, f.ponytail, limbColor, 5.4, 1.5, 0.98 * outAlpha);
     }
     if (!isNaked) {
       const hbWidth = styleId === 0 ? 4.0 : styleId === 3 ? 3.4 : 3.2;
-      drawClothRibbon(ctx, f.headband, attachColor, hbWidth, 0.8, 0.95 * outAlpha);
+      drawClothRibbon(ctx, f.headband, headbandColor, hbWidth, 0.8, 0.94 * outAlpha);
     }
   }
 
   // 2. Subtle rim-light edge for separation against painted arenas
   if (!isGhost) {
-    ctx.globalAlpha = isNaked ? 0.26 * outAlpha : 0.36 * outAlpha;
+    ctx.globalAlpha = 0.38 * outAlpha;
     drawArticulatedLimb(ctx, g.hip, g.kb, g.footB, legBackR[0] + 0.8, legBackR[1] + 0.7, legBackR[2] + 0.7, rimColor);
     drawArticulatedLimb(ctx, g.sb, g.eb, g.handB, armBackR[0] + 0.8, armBackR[1] + 0.6, armBackR[2] + 0.6, rimColor);
     ctx.fillStyle = rimColor;
@@ -821,90 +805,191 @@ export function drawFluidFighter(
     ctx.globalAlpha = outAlpha;
   }
 
-  // 3. Back limbs (100% solid black silhouette)
-  drawArticulatedLimb(ctx, g.hip, g.kb, g.footB, legBackR[0], legBackR[1], legBackR[2], bodyBackBlack);
-  drawFluidFoot(ctx, g.footB, g.toeB, direction, bodyBackBlack, footScale);
+  // 3. Back limbs (depth-shaded, crisp articulated angles)
+  drawArticulatedLimb(ctx, g.hip, g.kb, g.footB, legBackR[0], legBackR[1], legBackR[2], legBackColor);
+  if (styleId === 2 && !isGhost && !isNaked) {
+    drawTigerLegStripes(ctx, g.hip, g.kb, g.footB, legBackR, '#1a0e08');
+  }
+  drawFluidFoot(ctx, g.footB, g.toeB, direction, legBackColor, footScale);
 
-  drawArticulatedLimb(ctx, g.sb, g.eb, g.handB, armBackR[0], armBackR[1], armBackR[2], bodyBackBlack);
+  drawArticulatedLimb(ctx, g.sb, g.eb, g.handB, armBackR[0], armBackR[1], armBackR[2], armBackColor);
   if (styleId === 0 && !isGhost) {
-    ctx.fillStyle = bodyBackBlack;
+    // Mountain broad bare shoulder deltoid cap & iron forearm wrap
+    ctx.fillStyle = armBackColor;
     ctx.beginPath();
     ctx.arc(g.sb.x, g.sb.y, 10.6, 0, Math.PI * 2);
     ctx.fill();
+    if (!isNaked) {
+      drawBoneSegment(ctx, lerpV(g.eb, g.handB, 0.42), lerpV(g.eb, g.handB, 0.9), armBackR[1] + 0.7, armBackR[2] + 0.9, shiftHexColor(headbandColor, -0.25));
+    }
+  } else if (styleId === 2 && !isGhost && !isNaked) {
+    // Tiger jagged crimson arm-guard wrap
+    drawBoneSegment(ctx, lerpV(g.eb, g.handB, 0.48), lerpV(g.eb, g.handB, 0.88), armBackR[1] + 0.6, armBackR[2] + 0.7, shiftHexColor(sashColor, -0.22));
+  } else if (styleId === 3 && !isGhost && !isNaked) {
+    // Shadow shinobi teal forearm guard
+    drawBoneSegment(ctx, lerpV(g.eb, g.handB, 0.42), lerpV(g.eb, g.handB, 0.88), armBackR[1] + 0.5, armBackR[2] + 0.5, shiftHexColor(sashColor, -0.3));
   }
-  if (!isGhost && !isNaked) {
-    drawBoneSegment(
-      ctx,
-      lerpV(g.eb, g.handB, 0.46),
-      lerpV(g.eb, g.handB, 0.88),
-      armBackR[1] + 0.6,
-      armBackR[2] + 0.7,
-      shiftHexColor(attachColor, -0.22)
-    );
-  }
-  ctx.fillStyle = bodyBackBlack;
+  ctx.fillStyle = armBackColor;
   ctx.beginPath();
   ctx.arc(g.handB.x, g.handB.y, fistBackR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4. Flowing long colored garments with split (for MP across all styles)
+  // 4. Floaty Wuxia robe/tunic/coat hem fabric tailored to each fighter's personality
   if (f && !isGhost && !isNaked) {
-    drawSplitGarmentPanels(ctx, f, baseColor, garmentTrim, direction, outAlpha, styleId);
+    const trim = sashColor;
+    if (isFem) {
+      drawSplitGarnetPanels(ctx, f, g, baseColor, trim, direction, outAlpha);
+    } else {
+      drawFloatyTunicFabric(ctx, f, g, shiftHexColor(baseColor, -0.08), trim, outAlpha, styleId);
+    }
   }
 
-  // 5. Unified curved spine torso (100% solid black underneath; sleeveless garment over torso for MP)
-  ctx.fillStyle = bodyBlack;
+  // 5. Unified curved spine torso + style-specific chest garment + head
+  ctx.fillStyle = baseColor;
   traceFluidTorso(ctx, g, gender, direction, styleId, 0);
   ctx.fill();
-
-  if (!isGhost && !isNaked) {
-    drawSleevelessTorsoGarment(ctx, g, gender, direction, styleId, baseColor, garmentTrim, bodyBlack);
+  if (styleId === 2 && !isGhost && !isNaked) {
+    drawTigerTorsoStripes(ctx, g, gender, direction, styleId, '#1f120b');
   }
 
-  ctx.fillStyle = bodyBlack;
+  if (!isGhost && !isNaked) {
+    const neckDir = normV(subV(g.head, g.chest));
+    const neckN = { x: -neckDir.y * direction, y: neckDir.x * direction };
+
+    if (styleId === 0) {
+      // Mountain: Heavy iron-monk sleeveless vest lapel + diagonal bronze-gold armor strap across chest
+      ctx.strokeStyle = sashColor;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(g.sa.x + neckN.x * 3, g.sa.y - 4);
+      ctx.lineTo(g.waist.x - neckN.x * 10, g.waist.y + 4);
+      ctx.stroke();
+
+      // Gold collar rim on sleeveless tunic
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 7, g.neck.y + 2);
+      ctx.lineTo(g.chest.x + neckN.x * 12, g.chest.y + 9);
+      ctx.stroke();
+    } else if (isFem) {
+      // Crane: Gold cheongsam neckline & high Mandarin collar for sleeveless garnet dress
+      ctx.fillStyle = baseColor;
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 6.4, g.neck.y + neckN.y * 6.4 - 3.8);
+      ctx.lineTo(g.neck.x - neckN.x * 6.4, g.neck.y - neckN.y * 6.4 - 3.8);
+      ctx.lineTo(g.chest.x - neckN.x * 9.2, g.chest.y - neckN.y * 9.2 + 1);
+      ctx.lineTo(g.chest.x + neckN.x * 9.2, g.chest.y + neckN.y * 9.2 + 1);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = sashColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 6.4, g.neck.y + neckN.y * 6.4 - 3.8);
+      ctx.lineTo(g.neck.x - neckN.x * 6.4, g.neck.y - neckN.y * 6.4 - 3.8);
+      ctx.stroke();
+
+      // Diagonal Chinese frog-button closure piping on bodice
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 4.4, g.neck.y + neckN.y * 4.4);
+      ctx.quadraticCurveTo(g.chest.x + neckN.x * 7.5, g.chest.y + 4, g.waist.x + neckN.x * 4.4, g.waist.y);
+      ctx.stroke();
+    } else if (styleId === 2) {
+      // Tiger: Open V-neck martial gi collar in fiery orange + twin tiger-claw diagonal marks
+      ctx.strokeStyle = sashColor;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 6, g.neck.y + 1);
+      ctx.lineTo(g.chest.x + neckN.x * 9, g.chest.y + 11);
+      ctx.lineTo(g.waist.x + neckN.x * 5, g.waist.y + 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = headbandColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(g.chest.x - neckN.x * 6, g.chest.y - 3);
+      ctx.lineTo(g.waist.x + neckN.x * 6, g.waist.y - 5);
+      ctx.moveTo(g.chest.x - neckN.x * 8, g.chest.y + 3);
+      ctx.lineTo(g.waist.x + neckN.x * 4, g.waist.y + 1);
+      ctx.stroke();
+    } else if (styleId === 3) {
+      // Shadow: High-collared pointed shinobi scarf + crisscross teal kunai harness straps
+      ctx.fillStyle = headbandColor;
+      ctx.beginPath();
+      ctx.moveTo(g.neck.x + neckN.x * 7.5, g.neck.y + neckN.y * 7.5 - 3);
+      ctx.lineTo(g.neck.x - neckN.x * 12, g.neck.y - neckN.y * 12 - 5);
+      ctx.lineTo(g.chest.x - neckN.x * 9, g.chest.y - neckN.y * 9 + 4);
+      ctx.lineTo(g.chest.x + neckN.x * 7, g.chest.y + neckN.y * 7 + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = sashColor;
+      ctx.lineWidth = 1.7;
+      ctx.beginPath();
+      ctx.moveTo(g.sa.x + neckN.x * 3, g.sa.y - 2);
+      ctx.lineTo(g.waist.x - neckN.x * 7, g.waist.y + 2);
+      ctx.moveTo(g.sb.x - neckN.x * 3, g.sb.y - 2);
+      ctx.lineTo(g.waist.x + neckN.x * 7, g.waist.y + 2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.fillStyle = limbColor;
   ctx.beginPath();
   ctx.arc(g.head.x, g.head.y, headR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 6. Front leg & front arm (100% solid black silhouette + single-color wraps on MP)
-  drawArticulatedLimb(ctx, g.hip, g.ka, g.footA, legFrontR[0], legFrontR[1], legFrontR[2], bodyBlack);
-  drawFluidFoot(ctx, g.footA, g.toeA, direction, bodyBlack, footScale);
+  // Shadow's lower-face stealth shinobi mask cowl
+  if (styleId === 3 && !isGhost && !isNaked) {
+    const headAngle = g.headTilt * direction;
+    const maskFwd = rotV({ x: direction, y: 0 }, headAngle);
+    const maskDown = rotV({ x: 0, y: 1 }, headAngle);
+    ctx.fillStyle = '#241b12';
+    ctx.beginPath();
+    ctx.arc(g.head.x, g.head.y, headR + 0.4, 0, Math.PI);
+    ctx.lineTo(g.head.x - maskFwd.x * headR, g.head.y + maskDown.y * 1.5);
+    ctx.closePath();
+    ctx.fill();
+  }
 
-  drawArticulatedLimb(ctx, g.sa, g.ea, g.handA, armFrontR[0], armFrontR[1], armFrontR[2], bodyBlack);
+  // 6. Front leg & front arm
+  drawArticulatedLimb(ctx, g.hip, g.ka, g.footA, legFrontR[0], legFrontR[1], legFrontR[2], legFrontColor);
+  if (styleId === 2 && !isGhost && !isNaked) {
+    drawTigerLegStripes(ctx, g.hip, g.ka, g.footA, legFrontR, '#1f120b');
+  }
+  drawFluidFoot(ctx, g.footA, g.toeA, direction, legFrontColor, footScale);
+
+  drawArticulatedLimb(ctx, g.sa, g.ea, g.handA, armFrontR[0], armFrontR[1], armFrontR[2], armFrontColor);
   if (styleId === 0 && !isGhost) {
-    ctx.fillStyle = bodyBlack;
+    // Mountain broad bare shoulder deltoid cap & iron forearm wrap
+    ctx.fillStyle = armFrontColor;
     ctx.beginPath();
     ctx.arc(g.sa.x, g.sa.y, 11.4, 0, Math.PI * 2);
     ctx.fill();
+    if (!isNaked) {
+      drawBoneSegment(ctx, lerpV(g.ea, g.handA, 0.42), lerpV(g.ea, g.handA, 0.9), armFrontR[1] + 0.8, armFrontR[2] + 1.0, headbandColor);
+    }
+  } else if (styleId === 2 && !isGhost && !isNaked) {
+    // Tiger fierce forearm guard & shin wrap
+    drawBoneSegment(ctx, lerpV(g.ea, g.handA, 0.48), lerpV(g.ea, g.handA, 0.88), armFrontR[1] + 0.7, armFrontR[2] + 0.8, sashColor);
+    drawBoneSegment(ctx, lerpV(g.ka, g.footA, 0.48), lerpV(g.ka, g.footA, 0.88), legFrontR[1] + 0.6, legFrontR[2] + 0.7, headbandColor);
+  } else if (styleId === 3 && !isGhost && !isNaked) {
+    // Shadow sleek teal shinobi wrist & ankle wraps
+    drawBoneSegment(ctx, lerpV(g.ea, g.handA, 0.42), lerpV(g.ea, g.handA, 0.88), armFrontR[1] + 0.5, armFrontR[2] + 0.6, sashColor);
+    drawBoneSegment(ctx, lerpV(g.ka, g.footA, 0.52), lerpV(g.ka, g.footA, 0.88), legFrontR[1] + 0.4, legFrontR[2] + 0.5, sashColor);
   }
-  if (!isGhost && !isNaked) {
-    drawBoneSegment(
-      ctx,
-      lerpV(g.ea, g.handA, 0.44),
-      lerpV(g.ea, g.handA, 0.89),
-      armFrontR[1] + 0.7,
-      armFrontR[2] + 0.8,
-      attachColor
-    );
-    drawBoneSegment(
-      ctx,
-      lerpV(g.ka, g.footA, 0.52),
-      lerpV(g.ka, g.footA, 0.88),
-      legFrontR[1] + 0.5,
-      legFrontR[2] + 0.6,
-      attachColor
-    );
-  }
-  ctx.fillStyle = bodyBlack;
+  ctx.fillStyle = armFrontColor;
   ctx.beginPath();
   ctx.arc(g.handA.x, g.handA.y, fistFrontR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 7. Prominent Single-Color Waist Sash Belt & Knot, female hair-tie, headband wrap & eye slash
+  // 7. Prominent Waist Sash Belt & Knot, female hair-tie, headband wrap & sharp martial eye slash
   if (!isGhost) {
     const headAngle = g.headTilt * direction;
     if (!isNaked) {
-      ctx.strokeStyle = attachColor;
+      ctx.strokeStyle = sashColor;
       ctx.lineWidth = styleId === 0 ? 6.6 : styleId === 1 ? 4.8 : 5.2;
       ctx.lineCap = 'round';
       const beltDir = normV(subV(g.chest, g.hip));
@@ -918,23 +1003,23 @@ export function drawFluidFighter(
 
       // Sash hip knot tie
       const knotPos = addV(beltCenter, scaleV(beltN, -direction * (beltHalfW * 0.45)));
-      ctx.fillStyle = attachColor;
+      ctx.fillStyle = sashColor;
       ctx.beginPath();
       ctx.arc(knotPos.x, knotPos.y, styleId === 0 ? 4.6 : 3.8, 0, Math.PI * 2);
       ctx.fill();
 
-      // Front waist sash ribbons visible over garment for MP
+      // Front waist sash ribbons visible over garment for all clothed fighters
       if (f) {
         const sashBaseW = styleId === 0 ? 5.6 : styleId === 1 ? 4.2 : styleId === 3 ? 4.4 : 4.8;
-        drawClothRibbon(ctx, f.waistSash, attachColor, sashBaseW, 1.4, 0.94 * outAlpha);
+        drawClothRibbon(ctx, f.waistSash, sashColor, sashBaseW, 1.4, 0.94 * outAlpha);
       }
 
-      // Headband wrap in strict single style color
+      // Headband wrap (distinct headbandColor)
       const hbN = rotV({ x: 1, y: 0 }, headAngle);
       const hbUp = rotV({ x: 0, y: -1 }, headAngle);
       const hbCenter = addV(g.head, scaleV(hbUp, isFem ? 5.6 : styleId === 0 ? 6.8 : 6.0));
       const hbHalfSpan = headR * 0.9;
-      ctx.strokeStyle = attachColor;
+      ctx.strokeStyle = headbandColor;
       ctx.lineWidth = styleId === 0 ? 4.4 : 3.6;
       ctx.beginPath();
       ctx.moveTo(hbCenter.x - hbN.x * hbHalfSpan, hbCenter.y - hbN.y * hbHalfSpan);
@@ -943,7 +1028,7 @@ export function drawFluidFighter(
 
       if (isFem) {
         const tiePos = addV(g.head, rotV({ x: -direction * 14, y: -4 }, headAngle));
-        ctx.fillStyle = styleId === 1 ? '#ffffff' : attachColor;
+        ctx.fillStyle = headbandColor;
         ctx.beginPath();
         ctx.arc(tiePos.x, tiePos.y, 4.4, 0, Math.PI * 2);
         ctx.fill();
@@ -965,6 +1050,31 @@ export function drawFluidFighter(
     ctx.lineTo(p4.x, p4.y);
     ctx.closePath();
     ctx.fill();
+
+    // Soft translucent yellow hit highlight (retains outfit & stripes underneath)
+    if (isFlash && f) {
+      const flashColor = '#f4d88c';
+      ctx.globalAlpha = clamp(f.flash / 0.07, 0, 1) * 0.28 * outAlpha;
+      drawArticulatedLimb(ctx, g.hip, g.kb, g.footB, legBackR[0], legBackR[1], legBackR[2], flashColor);
+      drawFluidFoot(ctx, g.footB, g.toeB, direction, flashColor, footScale);
+      drawArticulatedLimb(ctx, g.sb, g.eb, g.handB, armBackR[0], armBackR[1], armBackR[2], flashColor);
+      ctx.fillStyle = flashColor;
+      ctx.beginPath();
+      ctx.arc(g.handB.x, g.handB.y, fistBackR, 0, Math.PI * 2);
+      ctx.fill();
+      traceFluidTorso(ctx, g, gender, direction, styleId, 0);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(g.head.x, g.head.y, headR, 0, Math.PI * 2);
+      ctx.fill();
+      drawArticulatedLimb(ctx, g.hip, g.ka, g.footA, legFrontR[0], legFrontR[1], legFrontR[2], flashColor);
+      drawFluidFoot(ctx, g.footA, g.toeA, direction, flashColor, footScale);
+      drawArticulatedLimb(ctx, g.sa, g.ea, g.handA, armFrontR[0], armFrontR[1], armFrontR[2], flashColor);
+      ctx.fillStyle = flashColor;
+      ctx.beginPath();
+      ctx.arc(g.handA.x, g.handA.y, fistFrontR, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   ctx.restore();

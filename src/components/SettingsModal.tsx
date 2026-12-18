@@ -14,10 +14,10 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]">
-      <div className="relative w-full max-w-[490px] rounded-sm border border-[#c69d55]/85 bg-gradient-to-b from-[#171d23]/97 via-[#12171c]/97 to-[#0d1115]/97 p-6 text-[#f2e4c2] shadow-[0_20px_50px_rgba(0,0,0,0.85)]">
-        <div className="mb-4 flex items-center justify-between border-b border-[#c69d55]/30 pb-3">
-          <h2 className="font-display text-xl font-bold tracking-wide text-[#f6d98e]">
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-[480px] rounded-sm border border-[#b69254]/80 bg-[#151a1d]/95 p-6 text-[#f2e4c2] shadow-2xl">
+        <div className="mb-4 flex items-center justify-between border-b border-[#b69254]/25 pb-3">
+          <h2 className="font-display text-xl font-bold tracking-wide text-[#ead6a5]">
             Combat Settings
           </h2>
           <button
@@ -141,14 +141,14 @@ export function SettingsModal({
             <button
               type="button"
               onClick={onEditControls}
-              className="wuxia-hex-btn flex-1 border border-[#c69d55]/65 bg-gradient-to-b from-[#232b34] to-[#13181e] px-4 py-2.5 text-xs font-semibold text-[#f0dfb8] hover:from-[#2d3844] hover:to-[#192028] transition-all whitespace-nowrap cursor-pointer"
+              className="flex-1 rounded-sm border border-[#b69254]/60 bg-[#252c2f] px-4 py-2 text-xs font-semibold text-[#f0dfb8] hover:bg-[#313a3e] transition-colors whitespace-nowrap cursor-pointer"
             >
               Reposition Touch Controls
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="wuxia-blade-btn flex-1 bg-gradient-to-r from-[#8b1815] via-[#cc2b1e] to-[#e5641b] px-4 py-2.5 text-xs font-semibold text-[#fff6dc] ring-1 ring-[#ffcf6e]/75 hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
+              className="flex-1 rounded-sm border border-[#c9a35f] bg-[#7a5829] px-4 py-2 text-xs font-semibold text-white hover:bg-[#8d6731] transition-colors whitespace-nowrap cursor-pointer"
             >
               Save and Close
             </button>

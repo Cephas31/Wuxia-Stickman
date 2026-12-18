@@ -13,11 +13,7 @@ export type SoundKey =
   | 'power'
   | 'ko'
   | 'clash'
-  | 'guardBreak'
-  | 'bladeSlash'
-  | 'bladeHit'
-  | 'bladeClang'
-  | 'bladeDraw';
+  | 'guardBreak';
 
 export type PainAudioKey = 'painFemale' | 'painMountain' | 'painMale';
 
@@ -204,28 +200,6 @@ export class AudioEngine {
       case 'ko': {
         this.toneDrop(ctx, master, now, 125, 28, 0.55, 1.1, 'sine');
         this.noiseBurst(ctx, master, now, 0.22, 720, 'lowpass', 0.9, 0.75);
-        break;
-      }
-      case 'bladeSlash': {
-        this.noiseBurst(ctx, master, now, 0.11, 2400 * v, 'bandpass', 2.6, 0.36);
-        this.toneDrop(ctx, master, now, 920 * v, 360 * v, 0.08, 0.14, 'triangle');
-        break;
-      }
-      case 'bladeHit': {
-        this.noiseBurst(ctx, master, now, 0.08, 2800 * v, 'highpass', 1.4, 0.62);
-        this.toneDrop(ctx, master, now, 130 * v, 42 * v, 0.14, 0.95, 'sine');
-        this.toneDrop(ctx, master, now, 780 * v, 290 * v, 0.075, 0.32, 'triangle');
-        break;
-      }
-      case 'bladeClang': {
-        this.toneDrop(ctx, master, now, 1280 * v, 1140 * v, 0.24, 0.34, 'triangle');
-        this.toneDrop(ctx, master, now, 1960 * v, 1780 * v, 0.2, 0.24, 'sine');
-        this.noiseBurst(ctx, master, now, 0.06, 3600 * v, 'bandpass', 1.8, 0.48);
-        break;
-      }
-      case 'bladeDraw': {
-        this.toneDrop(ctx, master, now, 860, 1520, 0.16, 0.22, 'sine');
-        this.noiseBurst(ctx, master, now, 0.09, 3200, 'highpass', 1.6, 0.24);
         break;
       }
     }

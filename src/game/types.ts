@@ -42,8 +42,6 @@ export interface MoveSpec {
   isKnee?: boolean;
   isElbow?: boolean;
   isBackAttack?: boolean;
-  activeWindow?: [number, number];
-  blockStun?: number;
 }
 
 export interface Pose {
@@ -251,18 +249,6 @@ export interface GhostTrail {
   maxLife: number;
 }
 
-export type HitSparkKind = 'light' | 'heavy' | 'block' | 'parry' | 'guardBreak';
-
-export interface HitSpark {
-  x: number;
-  y: number;
-  angle: number;
-  life: number;
-  maxLife: number;
-  kind: HitSparkKind;
-  color: string;
-}
-
 export interface SmearArc {
   points: Vec2[];
   life: number;
@@ -331,7 +317,6 @@ export interface HudSnapshot {
   mode: GameModeId;
   practicePartner: PracticePartner;
   stage: number;
-  wave: number;
   timerText: string;
   timerUrgent: boolean;
   playerHp: number;
@@ -352,7 +337,6 @@ export interface HudSnapshot {
   bestCombo: number;
   challengeGoal: number;
   announcement: string;
-  mpMoveLabel: string;
   resultTitle: string;
   resultWinner: string;
   campaignNext: boolean;

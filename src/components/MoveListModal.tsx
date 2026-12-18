@@ -39,11 +39,11 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
   const specials = STYLE_SPECIAL_SEQUENCES[selectedStyle] ?? STYLE_SPECIAL_SEQUENCES[0];
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px]">
-      <div className="w-full max-w-[600px] rounded-sm border border-[#c69d55]/85 bg-gradient-to-b from-[#171d23]/97 via-[#12171c]/97 to-[#0d1115]/97 text-[#f2e4c2] shadow-[0_20px_50px_rgba(0,0,0,0.85)]">
-        <div className="flex items-center justify-between border-b border-[#c69d55]/30 px-6 py-4">
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/70 p-4">
+      <div className="w-full max-w-[600px] rounded-sm border border-[#b69254]/85 bg-[#151a1d]/96 text-[#f2e4c2] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#b69254]/30 px-6 py-4">
           <div>
-            <h2 className="font-display text-lg font-bold tracking-wide text-[#f6d98e]">
+            <h2 className="font-display text-lg font-bold tracking-wide text-[#ead6a5]">
               Combat Scrolls · Move List
             </h2>
             <p className="text-xs text-[#bba983]">
@@ -72,8 +72,8 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
                   onClick={() => setSelectedStyle(s.id)}
                   className={`rounded-sm border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     active
-                      ? 'border-[#ffcf6e] bg-gradient-to-r from-[#8b1815] to-[#cc2b1e] text-[#fff6dc] shadow'
-                      : 'border-[#c69d55]/35 bg-[#1b222a] text-[#cbb994] hover:bg-[#252e38]'
+                      ? 'border-[#d4af68] bg-[#7c5827]/70 text-[#f8edd4]'
+                      : 'border-[#b69254]/35 bg-[#1d2326] text-[#cbb994] hover:bg-[#262d31]'
                   }`}
                 >
                   {s.name}
@@ -195,11 +195,11 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
           </div>
         </div>
 
-        <div className="border-t border-[#c69d55]/30 px-6 py-4">
+        <div className="border-t border-[#b69254]/30 px-6 py-4">
           <button
             type="button"
             onClick={onClose}
-            className="wuxia-blade-btn w-full bg-gradient-to-r from-[#8b1815] via-[#cc2b1e] to-[#e5641b] px-4 py-2.5 text-sm font-semibold text-[#fff6dc] ring-1 ring-[#ffcf6e]/75 hover:brightness-110 transition-all cursor-pointer"
+            className="w-full rounded-sm border border-[#d4af68] bg-[#7c5827] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#91672f] transition-colors cursor-pointer"
           >
             Close
           </button>

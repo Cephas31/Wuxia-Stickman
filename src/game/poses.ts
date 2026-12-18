@@ -164,11 +164,11 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
     const maxReachX = f.contactClampDist / hScale;
     if (spec && !spec.isBackAttack) {
       if (spec.limb === 'hand') {
-        ha.x = Math.min(ha.x, Math.max(sa.x + 4, maxReachX));
-        hb.x = Math.min(hb.x, Math.max(sb.x + 4, maxReachX));
+        ha.x = Math.min(ha.x, Math.max(sa.x + 12, maxReachX));
+        hb.x = Math.min(hb.x, Math.max(sb.x + 12, maxReachX));
       } else if (spec.limb === 'foot') {
-        if (data.rear) fb.x = Math.min(fb.x, Math.max(hip.x + 14, maxReachX));
-        else fa.x = Math.min(fa.x, Math.max(hip.x + 14, maxReachX));
+        if (data.rear) fb.x = Math.min(fb.x, Math.max(hip.x + 16, maxReachX));
+        else fa.x = Math.min(fa.x, Math.max(hip.x + 16, maxReachX));
       }
     }
   }
@@ -263,7 +263,7 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
     case 1:
     case 7:
     case 10: {
-      chamber.hip = { x: -7, y: id !== 10 ? -84 : -78 };
+      chamber.hip = { x: -7, y: id !== 10 ? -84 : -72 };
       chamber.lean = -8;
       chamber.spineBend = -10;
       chamber.squash = 0.94;
@@ -272,8 +272,8 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       chamber.handA = { x: 8, y: id !== 10 ? -13 : 2 };
       chamber.handB = { x: 18, y: -21 };
 
-      impact.hip = { x: 8, y: id !== 10 ? -79 : -71 };
-      impact.lean = id !== 10 ? 22 : 28;
+      impact.hip = { x: 8, y: id !== 10 ? -79 : -62 };
+      impact.lean = id !== 10 ? 22 : 30;
       impact.spineBend = 14;
       impact.headTilt = 0.14;
       impact.turn = id === 1 ? 12 : 6;
@@ -1015,16 +1015,16 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
     // 34: Rapid Punch L (high-speed alternating left body/rib punch while right chambers at ribs)
     case 34: {
       const r = baseFrame(
-        { x: 1, y: -74 },
-        14,
+        { x: 4, y: -74 },
+        18,
         { x: 36, y: -5 },
         { x: -48, y: -5 },
         { x: 4, y: -4 },
-        { x: 20, y: 0 }
+        { x: 24, y: 0 }
       );
       const c = baseFrame(
-        { x: 2, y: -74 },
-        14,
+        { x: 5, y: -74 },
+        18,
         { x: 36, y: -5 },
         { x: -48, y: -5 },
         { x: 8, y: -2 },
@@ -1032,33 +1032,33 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       );
       c.spineBend = 8;
       const imp = baseFrame(
-        { x: 2, y: -73 },
-        15,
+        { x: 6, y: -73 },
+        20,
         { x: 38, y: -5 },
         { x: -50, y: -5 },
-        { x: 42, y: 2 },
+        { x: 48, y: 2 },
         { x: 4, y: -6 },
         0,
         0.22
       );
       imp.straight = true;
-      imp.turn = 4;
-      imp.spineBend = 10;
+      imp.turn = 6;
+      imp.spineBend = 14;
       return [r, c, imp];
     }
     // 35: Rapid Punch R (high-speed alternating right body/rib punch while left chambers at ribs)
     case 35: {
       const r = baseFrame(
-        { x: 1, y: -74 },
-        14,
+        { x: 4, y: -74 },
+        18,
         { x: 36, y: -5 },
         { x: -48, y: -5 },
-        { x: 20, y: 0 },
+        { x: 24, y: 0 },
         { x: 4, y: -4 }
       );
       const c = baseFrame(
-        { x: 2, y: -74 },
-        14,
+        { x: 5, y: -74 },
+        18,
         { x: 36, y: -5 },
         { x: -48, y: -5 },
         { x: 8, y: -4 },
@@ -1066,19 +1066,19 @@ function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackF
       );
       c.spineBend = 8;
       const imp = baseFrame(
-        { x: 2, y: -73 },
-        15,
+        { x: 6, y: -73 },
+        20,
         { x: 38, y: -5 },
         { x: -50, y: -5 },
         { x: 4, y: -6 },
-        { x: 42, y: 2 },
+        { x: 48, y: 2 },
         0,
         0.22
       );
       imp.rear = true;
       imp.straight = true;
-      imp.turn = 4;
-      imp.spineBend = 10;
+      imp.turn = 6;
+      imp.spineBend = 14;
       return [r, c, imp];
     }
     // 36: Mountain Back Slam (grapple hoist + brutal downward slam onto opponent's back)
@@ -1942,11 +1942,11 @@ export function advanceMotion(
 function readyPose(f: Fighter, phase: number): Pose {
   const bob = Math.sin(phase * 2.5) * 1.1;
   const breathe = Math.sin(phase * 2.5 - 0.5) * 1.4;
-  // Style-distinct upright combat stance height, width, torso lean & signature guard arms
-  const stanceHipY = f.style === 0 ? -91 : f.style === 1 ? -95 : f.style === 2 ? -89 : -93;
-  const stanceWidth = f.style === 0 ? 34 : f.style === 1 ? 28 : f.style === 2 ? 34 : 30;
-  const stanceLean = f.style === 0 ? 0.06 : f.style === 1 ? -0.05 : f.style === 2 ? 0.2 : -0.09;
-  const stanceBend = f.style === 0 ? 4 : f.style === 1 ? 3 : f.style === 2 ? 9 : 2;
+  // Style-distinct combat stance height, width, torso lean & signature guard arms
+  const stanceHipY = f.style === 0 ? -70 : f.style === 1 ? -82 : f.style === 2 ? -67 : -74;
+  const stanceWidth = f.style === 0 ? 48 : f.style === 1 ? 33 : f.style === 2 ? 45 : 37;
+  const stanceLean = f.style === 0 ? 0.06 : f.style === 1 ? -0.05 : f.style === 2 ? 0.22 : -0.1;
+  const stanceBend = f.style === 0 ? 4 : f.style === 1 ? 3 : f.style === 2 ? 10 : 2;
   const recoilShift = f.guardRecoil * -14;
 
   const hipLocal: Vec2 = { x: recoilShift * 0.4, y: stanceHipY + bob };
@@ -1983,7 +1983,7 @@ function readyPose(f: Fighter, phase: number): Pose {
   const aa = solveLimbIK(sa, targetHandA, 39, 1);
   const ab = solveLimbIK(sb, targetHandB, 39, f.style === 2 ? 1 : -1);
   const la = solveLimbIK(hipLocal, { x: stanceWidth, y: -5 }, 53, -1);
-  const lb = solveLimbIK(hipLocal, { x: -stanceWidth - 2, y: -5 }, 53, -1);
+  const lb = solveLimbIK(hipLocal, { x: -stanceWidth - 6, y: -5 }, 53, -1);
 
   const w = (p: Vec2): Vec2 => ({ x: f.x + p.x * f.face, y: FLOOR_Y + p.y });
   return {
@@ -2022,7 +2022,7 @@ function locomotionPose(f: Fighter, phase: number): Pose {
   const guard = state === 'guard' || state === 'retreat' || f.guard;
   const bob = moving ? Math.sin(m.cycle * Math.PI * 2 * 2) * (isSprinting ? 3.8 : 2.2) : Math.sin(phase * 2.4) * 0.9;
   let height =
-    guard ? 92 : state === 'backward' ? 99 : state === 'stand' ? 105 : state === 'rest' ? 102 : isSprinting ? 89 : 95;
+    guard ? 84 : state === 'backward' ? 99 : state === 'stand' ? 105 : state === 'rest' ? 102 : isSprinting ? 89 : 95;
 
   for (const foot of m.feet) {
     if (foot.y >= FLOOR_Y - 5.1) {
@@ -2150,7 +2150,7 @@ function recoilPose(f: Fighter, phase: number): Pose {
   const bendBoost = body ? 1 + Math.min(0.85, f.gutBend * 0.48) : 1;
 
   g.hip.x += -f.face * (body ? 12 * bendBoost : 6) * follow;
-  g.hip.y = Math.min(FLOOR_Y - 58, g.hip.y + (body ? 11 * bendBoost : 5) * follow);
+  g.hip.y = Math.min(FLOOR_Y - 40, g.hip.y + (body ? 14 * bendBoost : 6) * follow);
   g.waist.x += f.face * (body ? 12 * bendBoost : -12) * amount;
   g.waist.y += (body ? 10 * bendBoost : 2) * amount;
   g.chest.x += f.face * (body ? 28 * bendBoost : -24) * amount;
