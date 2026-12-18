@@ -533,11 +533,18 @@ export function drawFighterOverlays(
   phase: number,
   specialFinal: boolean
 ): void {
-  if (f.specialStage >= 0) {
+  const isV1Ult =
+    specialFinal ||
+    f.v1MoveId === 'M37' ||
+    f.v1MoveId === 'C45' ||
+    f.v1MoveId === 'T34' ||
+    f.v1MoveId === 'SH36';
+
+  if (f.specialStage >= 0 || isV1Ult) {
     const hue = f.rimColor;
     ctx.save();
     ctx.strokeStyle = hue;
-    ctx.globalAlpha = specialFinal ? 0.95 : 0.65;
+    ctx.globalAlpha = specialFinal || isV1Ult ? 0.9 : 0.65;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(g.hip.x, g.hip.y, 44 + Math.sin(phase * 19) * 5, 0, Math.PI * 2);
@@ -561,6 +568,35 @@ export function drawFighterOverlays(
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.arc(g.hip.x, g.hip.y, 35 + Math.sin(phase * 9) * 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (f.braceActive > 0) {
+    const angle = f.face > 0 ? 0 : Math.PI;
+    ctx.save();
+    ctx.strokeStyle = '#e5b970';
+    ctx.lineWidth = 4.2;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.arc(g.chest.x, g.chest.y, 42, angle - 1.05, angle + 1.05);
+    ctx.stroke();
+    ctx.strokeStyle = '#fff1cf';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(g.chest.x, g.chest.y, 36, angle - 0.85, angle + 0.85);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (f.counterActive > 0) {
+    const angle = f.face > 0 ? 0 : Math.PI;
+    ctx.save();
+    ctx.strokeStyle = '#88dec4';
+    ctx.lineWidth = 3.2;
+    ctx.globalAlpha = 0.82;
+    ctx.beginPath();
+    ctx.arc(g.chest.x, g.chest.y, 38, angle - 1.0, angle + 1.0);
     ctx.stroke();
     ctx.restore();
   }
