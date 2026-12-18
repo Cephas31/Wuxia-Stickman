@@ -46,8 +46,8 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 0.87,
     defense: 0.88,
     special: 1.12,
-    description: 'Towering powerhouse in flowing blue split robes with heavy muscular strikes and ground-cracking finishers.',
-    specialNames: ['Iron Barrage', 'Boulder Cleave', 'Mountain Collapse'],
+    description: 'Towering powerhouse in flowing blue split robes with braced defense, heavy strikes, and Iron Root Annihilation.',
+    specialNames: ['Iron Root Annihilation', 'Mountain Breaker', 'Iron Fortress'],
   },
   {
     id: 1,
@@ -67,12 +67,12 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     defense: 1.0,
     special: 1.04,
     description: 'Agile Wuxia martial artist in flowing crimson & white split robes with rapid counters, evasive rolls, and Thousand Feather Dance.',
-    specialNames: ['Thousand Feather Dance', 'Silken Tempest', 'Heavenly Crane'],
+    specialNames: ['Thousand Feather Dance', 'Silken Tempest', 'Wing Guard Counter'],
   },
   {
     id: 2,
     name: 'The Tiger',
-    title: 'Amber Fang',
+    title: 'Crimson Fang',
     gender: 'male',
     color: '#d96b1f',
     rimColor: '#f2934b',
@@ -86,13 +86,13 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.03,
     defense: 1.06,
     special: 1.06,
-    description: 'Relentless pressure combos and ferocious palm blasts in flowing split amber-orange garments.',
-    specialNames: ['Crimson Flurry', 'Tiger Pounce', 'Raging Fang Rush'],
+    description: 'Relentless close-range rushdown fighter in amber-orange robes with ferocious knees, pounces, and Crimson Fang Rampage.',
+    specialNames: ['Crimson Fang Rampage', 'Crimson Maul', 'Tiger Pounce'],
   },
   {
     id: 3,
     name: 'The Shadow',
-    title: 'Mist Blade',
+    title: 'Silent Reaper',
     gender: 'male',
     color: '#1b9984',
     rimColor: '#48c4af',
@@ -106,8 +106,8 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.2,
     defense: 1.02,
     special: 0.95,
-    description: 'Lean, razor-fast shinobi in flowing split jade-teal robes with flash cross-ups and Eclipse Execution.',
-    specialNames: ['Mist Strike', 'Shadow Cross-Up', 'Eclipse Execution'],
+    description: 'Mobile technical fighter in flowing jade-teal robes with low-profile slips, spacing checks, and Silence Before Dawn.',
+    specialNames: ['Silence Before Dawn', 'Silent Interception', 'Empty Gate'],
   },
 ];
 
@@ -189,62 +189,87 @@ export const MOVES: MoveSpec[] = [
   { id: 73, name: 'Wing Guard Counter', limb: 'hand', duration: 0.6, power: 18, cost: 14, reaction: 'stagger', push: 290, activeWindow: [0.1, 0.68], blockStun: 0.12 },
   { id: 74, name: 'Featherstorm', limb: 'foot', duration: 0.38, power: 16, cost: 15, reaction: 'fall', push: 165, activeWindow: [0.22, 0.62], blockStun: 0.08 },
   { id: 75, name: 'Returning Feather', limb: 'foot', duration: 0.4, power: 17, cost: 15, reaction: 'launch', push: 245, activeWindow: [0.24, 0.64], blockStun: 0.09 },
+  // 76..101: Four-Fighter v1.0 Bespoke Poses
+  { id: 76, name: 'Iron Hammer', limb: 'hand', duration: 0.55, power: 28, cost: 12, reaction: 'stagger', push: 320, rear: true, activeWindow: [0.28, 0.56], blockStun: 0.14 },
+  { id: 77, name: 'Earthquake Stomp', limb: 'foot', duration: 0.6, power: 29, cost: 25, reaction: 'stagger', push: 260, activeWindow: [0.32, 0.52], blockStun: 0.14 },
+  { id: 78, name: 'Iron Fortress', limb: 'hand', duration: 0.63, power: 0, cost: 25, reaction: 'stagger', push: 0, activeWindow: [0.15, 0.4], blockStun: 0.1 },
+  { id: 79, name: 'Earthbreaker', limb: 'hand', duration: 0.5, power: 15, cost: 7, reaction: 'fall', push: 120, rear: true, activeWindow: [0.24, 0.48], blockStun: 0.1 },
+  { id: 80, name: 'Iron Rising Kick', limb: 'foot', duration: 0.6, power: 24, cost: 12, reaction: 'launch', push: 180, activeWindow: [0.28, 0.52], blockStun: 0.12 },
+  { id: 81, name: 'Rising Dragon', limb: 'foot', duration: 0.62, power: 22, cost: 10, reaction: 'stagger', push: 220, activeWindow: [0.28, 0.5], blockStun: 0.12 },
+  { id: 82, name: 'Iron Reversal Kick', limb: 'foot', duration: 0.64, power: 23, cost: 10, reaction: 'stagger', push: 260, rear: true, activeWindow: [0.28, 0.52], blockStun: 0.12 },
+  { id: 83, name: 'Mountain Clinch Reach', limb: 'hand', duration: 0.5, power: 0, cost: 25, reaction: 'stagger', push: 0, activeWindow: [0.2, 0.4], blockStun: 0.1 },
+  { id: 84, name: 'Tiger Knee', limb: 'foot', duration: 0.46, power: 19, cost: 8, reaction: 'stagger', push: 180, rear: true, isKnee: true, activeWindow: [0.26, 0.5], blockStun: 0.12 },
+  { id: 85, name: 'Rising Talon', limb: 'foot', duration: 0.56, power: 21, cost: 11, reaction: 'launch', push: 160, activeWindow: [0.28, 0.52], blockStun: 0.12 },
+  { id: 86, name: 'Earth Fang', limb: 'foot', duration: 0.6, power: 27, cost: 25, reaction: 'fall', push: 240, activeWindow: [0.3, 0.52], blockStun: 0.14 },
+  { id: 87, name: 'Bloodline Break', limb: 'foot', duration: 0.62, power: 26, cost: 25, reaction: 'stagger', push: 320, activeWindow: [0.32, 0.52], blockStun: 0.14 },
+  { id: 88, name: 'Tiger Pounce', limb: 'foot', duration: 0.72, power: 33, cost: 25, reaction: 'fall', push: 360, activeWindow: [0.3, 0.58], blockStun: 0.14 },
+  { id: 89, name: 'Pouncing Body Blow', limb: 'hand', duration: 0.46, power: 12, cost: 6, reaction: 'fall', push: 110, rear: true, activeWindow: [0.22, 0.48], blockStun: 0.1 },
+  { id: 90, name: 'Lantern Break', limb: 'hand', duration: 0.48, power: 15, cost: 8, reaction: 'launch', push: 120, activeWindow: [0.26, 0.48], blockStun: 0.11 },
+  { id: 91, name: 'Hollow Point', limb: 'hand', duration: 0.36, power: 10, cost: 5, reaction: 'body', push: 90, activeWindow: [0.24, 0.5], blockStun: 0.09 },
+  { id: 92, name: 'Vanishing Check', limb: 'hand', duration: 0.38, power: 11, cost: 6, reaction: 'stagger', push: 145, activeWindow: [0.28, 0.52], blockStun: 0.1 },
+  { id: 93, name: 'Empty Gate', limb: 'hand', duration: 0.62, power: 21, cost: 25, reaction: 'stagger', push: 280, rear: true, activeWindow: [0.32, 0.5], blockStun: 0.13 },
+  { id: 94, name: "Reaper's Exit", limb: 'foot', duration: 0.72, power: 22, cost: 25, reaction: 'stagger', push: 300, activeWindow: [0.34, 0.54], blockStun: 0.13 },
+  { id: 95, name: 'Fading Heel', limb: 'foot', duration: 0.48, power: 17, cost: 8, reaction: 'stagger', push: 210, activeWindow: [0.28, 0.48], blockStun: 0.11 },
+  { id: 96, name: 'Dusk Palm', limb: 'hand', duration: 0.42, power: 13, cost: 6, reaction: 'stagger', push: 190, activeWindow: [0.26, 0.48], blockStun: 0.1 },
+  { id: 97, name: 'Wingstep Kick', limb: 'foot', duration: 0.38, power: 14, cost: 7, reaction: 'body', push: 150, activeWindow: [0.28, 0.5], blockStun: 0.1 },
+  { id: 98, name: 'Wing Guard Palm', limb: 'hand', duration: 0.42, power: 19, cost: 0, reaction: 'stagger', push: 250, activeWindow: [0.14, 0.34], blockStun: 0.12 },
+  { id: 99, name: 'Low Shin Check', limb: 'foot', duration: 0.36, power: 11, cost: 5, reaction: 'body', push: 100, activeWindow: [0.26, 0.5], blockStun: 0.09 },
+  { id: 100, name: 'Rear Heel Retreat', limb: 'foot', duration: 0.48, power: 13, cost: 7, reaction: 'stagger', push: 190, activeWindow: [0.28, 0.54], blockStun: 0.1 },
+  { id: 101, name: 'Fleeting Moon', limb: 'foot', duration: 0.68, power: 24, cost: 25, reaction: 'fall', push: 220, activeWindow: [0.28, 0.56], blockStun: 0.12 },
 ];
 
-// Per-style alternating basic combo chains (strictly Lead A -> Rear B -> Lead A -> Rear B)
+// Per-style alternating basic combo chains (used by Survival enemies / fallback)
 export const STYLE_BASIC_COMBOS: Record<number, { punch: number[]; kick: number[] }> = {
-  0: { punch: [24, 25, 14, 2], kick: [3, 4, 5, 19] },          // Mountain: Shoulder Barge (L) -> Iron Haymaker (R) -> Elbow (L) -> Hook (R)
-  1: { punch: [60, 61, 62], kick: [68, 69, 27] },              // Crane: Crane Jab (C01) -> Twin Wing Strike (C02) -> Feather Hook (C03) / Front -> Twin -> Crescent
-  2: { punch: [28, 29, 52, 2], kick: [3, 53, 5, 19] },         // Tiger: Tiger Claw (L) -> Fang Hook (R) -> Tiger Rend (L) -> Hook (R)
-  3: { punch: [30, 1, 57, 2], kick: [31, 56, 5, 19] },         // Shadow: Mist Thrust (L) -> Cross (R) -> Mist Flash (L) -> Hook (R)
+  0: { punch: [24, 25, 14, 2], kick: [3, 4, 5, 19] },
+  1: { punch: [60, 61, 62], kick: [68, 69, 27] },
+  2: { punch: [28, 29, 52, 2], kick: [3, 53, 5, 19] },
+  3: { punch: [30, 1, 57, 2], kick: [31, 56, 5, 19] },
 };
 
-// Per-style sequences: [Special/Ultimate, Super1, Super2]
+// Legacy sequence arrays preserved for reference
 export const STYLE_SPECIAL_SEQUENCES: Record<number, [number[], number[], number[]]> = {
   0: [
-    // Mountain Special (Iron Barrage): Dash Belly Punch -> Rush Heavy Punch -> 12 Alternating Rapid Punches -> Brutal Back Slam
-    [32, 33, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 36],
-    [24, 14, 6, 36],         // Mountain Super1: Boulder Cleave
-    [32, 18, 15, 36],        // Mountain Super2: Mountain Collapse
+    [24, 32, 33, 76, 59],
+    [33],
+    [78],
   ],
   1: [
-    // Crane Ultimate (C45 Thousand Feather Dance): Opening palm -> 3 rapid alternating palms -> 2 aerial spin kicks -> vault over rival to back -> diving heel slam down
-    [39, 40, 41, 39, 11, 44, 45, 46],
-    [41, 40, 18],            // Crane Special + Forward (C39 Silken Tempest): rapid palms into turning kick
-    [16],                    // Crane Special + Up (C40 Heavenly Crane)
+    [39, 40, 41, 44, 45, 46],
+    [41, 40, 18],
+    [16],
   ],
   2: [
-    [28, 52, 34, 35, 34, 35, 54, 55], // Tiger Special: Crimson Flurry (claw -> rend slash -> rapid chest barrage -> pounce fang -> crimson roar blast)
-    [0, 52, 14, 2, 11],               // Tiger Super1: Tiger Pounce
-    [10, 52, 2, 54, 55],              // Tiger Super2: Raging Fang Rush
+    [1, 2, 4, 84, 55],
+    [1, 2, 84],
+    [88],
   ],
   3: [
-    [30, 56, 57, 18, 58],    // Shadow Special: Mist Strike (mist thrust -> gale kick -> mist flash cross-up -> back kick -> phantom heel drop)
-    [0, 57, 4, 16],          // Shadow Super1: Shadow Cross-Up
-    [6, 18, 57, 16, 58],     // Shadow Super2: Eclipse Execution
+    [30, 57, 99, 92, 96],
+    [57, 99],
+    [93],
   ],
 };
 
 export const STYLE_SPECIAL_DAMAGE: Record<number, [number[], number[], number[]]> = {
   0: [
-    [12, 16, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 38],
-    [20, 24, 30, 56],
-    [24, 30, 42, 76],
+    [48, 44, 45, 54, 79],
+    [118],
+    [0],
   ],
   1: [
-    [9, 8, 8, 9, 14, 14, 16, 30],
-    [8, 9, 13],
-    [22],
+    [32, 27, 29, 35, 41, 61],
+    [27, 29, 48],
+    [72],
   ],
   2: [
-    [12, 16, 6, 6, 6, 6, 22, 36],
-    [18, 22, 24, 26, 44],
-    [22, 26, 30, 36, 62],
+    [42, 35, 40, 47, 76],
+    [31, 33, 52],
+    [94],
   ],
   3: [
-    [14, 18, 22, 22, 38],
-    [22, 28, 32, 48],
-    [24, 28, 32, 38, 58],
+    [32, 28, 32, 38, 68],
+    [32, 45],
+    [59],
   ],
 };
 
