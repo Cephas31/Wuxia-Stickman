@@ -1,6 +1,8 @@
 import { FLOOR_Y, MOVES } from './constants';
+import { CRANE_MOVE_MAP } from './craneMoves';
 import {
   clamp,
+  easeOutCubic,
   easeOutQuint,
   footDrop,
   lerp,
@@ -34,15 +36,32 @@ interface AttackFrameData {
   backKick: boolean;
   legSideA: number;
   legSideB: number;
+  armSideA?: number;
+  armSideB?: number;
+}
+
+interface AttackAnimSpec {
+  ready: AttackFrameData;
+  chamber: AttackFrameData;
+  midSwing?: AttackFrameData;
+  impact: AttackFrameData;
+  followThrough?: AttackFrameData;
+  recover?: AttackFrameData;
+  coilEnd?: number;
+  snapEnd?: number;
+  holdEnd?: number;
+  followEnd?: number;
+  spinMode?: 'none' | 'yawFull' | 'yawHalf';
+  spinRange?: [number, number];
 }
 
 function baseFrame(
-  hip: Vec2 = { x: 0, y: -85 },
-  lean = 6,
-  fa: Vec2 = { x: 35, y: -5 },
-  fb: Vec2 = { x: -38, y: -5 },
-  ha: Vec2 = { x: 29, y: -18 },
-  hb: Vec2 = { x: 17, y: -16 },
+  hip: Vec2 = { x: 0, y: -88 },
+  lean = 5,
+  fa: Vec2 = { x: 34, y: -5 },
+  fb: Vec2 = { x: -36, y: -5 },
+  ha: Vec2 = { x: 30, y: -16 },
+  hb: Vec2 = { x: 14, y: -14 },
   ta = 0,
   tb = 0
 ): AttackFrameData {
@@ -68,6 +87,47 @@ function baseFrame(
     legSideA: -1,
     legSideB: -1,
   };
+}
+
+function styleReadyFrame(styleId: number): AttackFrameData {
+  switch (styleId) {
+    case 0: // Mountain: heavy upright braced iron guard
+      return baseFrame(
+        { x: 0, y: -90 },
+        4,
+        { x: 34, y: -5 },
+        { x: -36, y: -5 },
+        { x: 38, y: -6 },
+        { x: 10, y: 16 }
+      );
+    case 1: // Crane: poised high crane-wing stance
+      return baseFrame(
+        { x: 0, y: -94 },
+        -3,
+        { x: 28, y: -5 },
+        { x: -30, y: -5 },
+        { x: 40, y: -24 },
+        { x: -28, y: -16 }
+      );
+    case 2: // Tiger: low coiled stalking stance
+      return baseFrame(
+        { x: 0, y: -86 },
+        12,
+        { x: 34, y: -5 },
+        { x: -36, y: -5 },
+        { x: 46, y: 8 },
+        { x: 18, y: -10 }
+      );
+    default: // Shadow: lean high cross-guard & rear blade hand
+      return baseFrame(
+        { x: 0, y: -92 },
+        -5,
+        { x: 30, y: -5 },
+        { x: -32, y: -5 },
+        { x: 34, y: -14 },
+        { x: -26, y: 15 }
+      );
+  }
 }
 
 function cloneFrame(f: AttackFrameData): AttackFrameData {
@@ -104,6 +164,24 @@ function mixFrames(a: AttackFrameData, b: AttackFrameData, t: number): AttackFra
     legSideA: t > 0.5 ? b.legSideA : a.legSideA,
     legSideB: t > 0.5 ? b.legSideB : a.legSideB,
   };
+}
+
+/**
+ * Derive a natural recoil/follow-through frame when an explicit followThrough is not specified,
+ * so strikes retract smoothly toward guard instead of rewinding backwards through their windup.
+ */
+function deriveFollowThrough(impact: AttackFrameData, recover: AttackFrameData): AttackFrameData {
+  const ft = mixFrames(impact, recover, 0.34);
+  ft.straight = false;
+  ft.rear = impact.rear;
+  ft.tuck = impact.tuck;
+  ft.knee = impact.knee;
+  ft.sweep = impact.sweep;
+  ft.backKick = impact.backKick;
+  ft.legSideA = impact.legSideA;
+  ft.legSideB = impact.legSideB;
+  ft.hip.y = Math.min(-28, impact.hip.y + 2);
+  return ft;
 }
 
 function buildSpine(
@@ -157,18 +235,46 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
   let fa = constrainFoot(data.footA, data.toeA, f.y);
   let fb = constrainFoot(data.footB, data.toeB, f.y);
 
-  // Contact-plane reach clamping so punches/kicks connect cleanly ON the target instead of sticking past them
+  // Smooth radial contact-plane clamping so strikes land ON the target without distorting strike angle
   if (f.contactClampDist !== null) {
     const spec = MOVES[f.attack];
     const hScale = f.stats?.heightScale ?? 1;
     const maxReachX = f.contactClampDist / hScale;
     if (spec && !spec.isBackAttack) {
       if (spec.limb === 'hand') {
-        ha.x = Math.min(ha.x, Math.max(sa.x + 4, maxReachX));
-        hb.x = Math.min(hb.x, Math.max(sb.x + 4, maxReachX));
+        const minReachOffset = f.attack === 34 || f.attack === 35 ? 10 : 12;
+        const targetMaxA = Math.max(sa.x + minReachOffset, maxReachX);
+        if (ha.x > targetMaxA) {
+          const dx = ha.x - sa.x;
+          if (dx > 8) {
+            const s = clamp((targetMaxA - sa.x) / dx, 0.35, 1);
+            ha = { x: sa.x + dx * s, y: sa.y + (ha.y - sa.y) * s };
+          }
+        }
+        const targetMaxB = Math.max(sb.x + minReachOffset, maxReachX);
+        if (hb.x > targetMaxB) {
+          const dx = hb.x - sb.x;
+          if (dx > 8) {
+            const s = clamp((targetMaxB - sb.x) / dx, 0.35, 1);
+            hb = { x: sb.x + dx * s, y: sb.y + (hb.y - sb.y) * s };
+          }
+        }
       } else if (spec.limb === 'foot') {
-        if (data.rear) fb.x = Math.min(fb.x, Math.max(hip.x + 14, maxReachX));
-        else fa.x = Math.min(fa.x, Math.max(hip.x + 14, maxReachX));
+        const isAirKick = [9, 13, 20, 21, 22, 23].includes(f.attack);
+        const minFootScale = isAirKick ? 0.9 : 0.68;
+        if (data.rear && fb.x > maxReachX) {
+          const dx = fb.x - hip.x;
+          if (dx > 18) {
+            const s = clamp((maxReachX - hip.x) / dx, minFootScale, 1);
+            fb = { x: hip.x + dx * s, y: hip.y + (fb.y - hip.y) * s };
+          }
+        } else if (!data.rear && fa.x > maxReachX) {
+          const dx = fa.x - hip.x;
+          if (dx > 18) {
+            const s = clamp((maxReachX - hip.x) / dx, minFootScale, 1);
+            fa = { x: hip.x + dx * s, y: hip.y + (fa.y - hip.y) * s };
+          }
+        }
       }
     }
   }
@@ -185,31 +291,27 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
     }
   }
 
-  const armA = solveLimbIK(sa, ha, 39, data.handA.x >= 4 + data.turn ? 1 : -1);
-  const armB = solveLimbIK(sb, hb, 39, data.handB.x >= -4 - data.turn ? 1 : -1);
-  const legA = solveLimbIK(hip, fa, 53, data.legSideA);
-  const legB = solveLimbIK(hip, fb, 53, data.legSideB);
-
-  if (data.sweep) {
-    const dir1 = normV({ x: -43, y: -31 });
-    const dir2 = normV({ x: 11, y: 52 });
-    legB[0] = { x: hip.x + dir1.x * 53, y: hip.y + dir1.y * 53 };
-    legB[1] = { x: legB[0].x + dir2.x * 53, y: legB[0].y + dir2.y * 53 };
-  }
+  // Bone-length-preserving IK targets for tucked air leg & spear knee (no post-IK teleporting!)
+  let legSideA = data.legSideA;
+  let legSideB = data.legSideB;
   if (data.tuck) {
-    // Tuck the non-kicking trailing leg beneath hip (supports alternating left/right airborne kicks)
-    const dir1 = normV({ x: 16, y: 44 });
-    const dir2 = normV({ x: -46, y: 12 });
-    const tucked = data.rear ? legA : legB;
-    tucked[0] = { x: hip.x + dir1.x * 48, y: hip.y + dir1.y * 48 };
-    tucked[1] = { x: tucked[0].x + dir2.x * 46, y: tucked[0].y + dir2.y * 46 };
+    if (data.rear) {
+      fa = constrainFoot({ x: hip.x - 20, y: hip.y + 30 }, data.toeA, f.y);
+      legSideA = -1;
+    } else {
+      fb = constrainFoot({ x: hip.x - 20, y: hip.y + 30 }, data.toeB, f.y);
+      legSideB = -1;
+    }
   }
   if (data.knee) {
-    const dir1 = normV({ x: 51, y: -14.4 });
-    const dir2 = normV({ x: -37, y: 38 });
-    legA[0] = { x: hip.x + dir1.x * 53, y: hip.y + dir1.y * 53 };
-    legA[1] = { x: legA[0].x + dir2.x * 53, y: legA[0].y + dir2.y * 53 };
+    fa = constrainFoot({ x: hip.x + 15, y: hip.y + 25 }, data.toeA, f.y);
+    legSideA = -1;
   }
+
+  const armA = solveLimbIK(sa, ha, 39, data.armSideA ?? (data.handA.x >= 4 + data.turn ? 1 : -1));
+  const armB = solveLimbIK(sb, hb, 39, data.armSideB ?? (data.handB.x >= -4 - data.turn ? 1 : -1));
+  const legA = solveLimbIK(hip, fa, 53, legSideA);
+  const legB = solveLimbIK(hip, fb, 53, legSideB);
 
   const worldPt = (p: Vec2): Vec2 => ({
     x: f.x + p.x * f.face,
@@ -252,1542 +354,2042 @@ function solveAttackFrame(f: Fighter, data: AttackFrameData, extension: number):
   return pose;
 }
 
-function getAttackFrames(id: number): [AttackFrameData, AttackFrameData, AttackFrameData] {
-  const ready = baseFrame();
+/**
+ * All 60 combat moves individually choreographed with anticipation, optional curved arc midpoint,
+ * crisp impact extension, and natural follow-through (never rewinding through chamber).
+ */
+function getAttackSpec(id: number, styleId: number): AttackAnimSpec {
+  const ready = styleReadyFrame(styleId);
   const chamber = cloneFrame(ready);
   const impact = cloneFrame(ready);
 
   switch (id) {
-    // Punches & Forward Lunges (matches screenshots 2 & 8: front knee bent ~110° forward, back support leg straight & braced behind!)
-    case 0:
-    case 1:
-    case 7:
-    case 10: {
-      chamber.hip = { x: -7, y: id !== 10 ? -84 : -78 };
-      chamber.lean = -8;
-      chamber.spineBend = -10;
-      chamber.squash = 0.94;
+    // 0: Jab — snappy lead straight to head, rear hand glued to cheek guard
+    case 0: {
+      chamber.hip = { x: -4, y: -86 };
+      chamber.lean = -4;
+      chamber.spineBend = -6;
+      chamber.turn = -3;
       chamber.footA = { x: 32, y: -5 };
-      chamber.footB = { x: -44, y: -5 };
-      chamber.handA = { x: 8, y: id !== 10 ? -13 : 2 };
-      chamber.handB = { x: 18, y: -21 };
+      chamber.footB = { x: -38, y: -5 };
+      chamber.handA = { x: 10, y: -14 };
+      chamber.handB = { x: 18, y: -22 };
 
-      impact.hip = { x: 8, y: id !== 10 ? -79 : -71 };
-      impact.lean = id !== 10 ? 22 : 28;
-      impact.spineBend = 14;
-      impact.headTilt = 0.14;
-      impact.turn = id === 1 ? 12 : 6;
-      impact.footA = { x: 40, y: -5 };
-      impact.footB = { x: -56, y: -5 }; // Straight braced rear leg!
-      impact.handA = { x: 75, y: id !== 10 ? -15 : 6 };
-      impact.handB = { x: 18, y: -21 };
-      impact.toeB = 0.22;
+      impact.hip = { x: 8, y: -83 };
+      impact.lean = 18;
+      impact.spineBend = 10;
+      impact.headTilt = 0.12;
+      impact.turn = 8;
+      impact.footA = { x: 39, y: -5 };
+      impact.footB = { x: -50, y: -5 };
+      impact.handA = { x: 76, y: -18 };
+      impact.handB = { x: 19, y: -22 };
+      impact.toeB = 0.2;
       impact.straight = true;
 
-      if (id === 1) {
-        chamber.handA = { x: 22, y: -21 };
-        chamber.handB = { x: -10, y: -10 };
-        impact.rear = true;
-        impact.handB = { x: 75, y: -12 };
-        impact.handA = { x: 22, y: -22 };
-      }
-      if (id === 7) {
-        impact.lean = 26;
-        impact.spineBend = 18;
-      }
-      break;
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 5, y: -85 };
+      follow.lean = 11;
+      follow.handA = { x: 46, y: -16 };
+      follow.turn = 4;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.34, holdEnd: 0.48 };
     }
+
+    // 1: Cross — deep rear hip & shoulder rotation driving full-extension straight
+    case 1: {
+      chamber.hip = { x: -8, y: -83 };
+      chamber.lean = -10;
+      chamber.spineBend = -12;
+      chamber.turn = -8;
+      chamber.squash = 0.94;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: 24, y: -20 };
+      chamber.handB = { x: -2, y: 12 };
+      chamber.armSideB = 1;
+
+      impact.hip = { x: 10, y: -79 };
+      impact.lean = 24;
+      impact.spineBend = 15;
+      impact.headTilt = 0.14;
+      impact.turn = 14;
+      impact.rear = true;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -56, y: -5 };
+      impact.handA = { x: 16, y: -22 };
+      impact.handB = { x: 76, y: -14 };
+      impact.toeB = 0.26;
+      impact.straight = true;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 7, y: -82 };
+      follow.lean = 14;
+      follow.turn = 8;
+      follow.handB = { x: 48, y: -15 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.5 };
+    }
+
+    // 2: Hook — circular horizontal arc (midSwing sweeps wide outward so fist doesn't pass through chest!)
     case 2: {
-      chamber.hip = { x: -9, y: -84 };
-      chamber.lean = -12;
-      chamber.spineBend = -14;
+      chamber.hip = { x: -8, y: -84 };
+      chamber.lean = -10;
+      chamber.spineBend = -12;
+      chamber.turn = -10;
       chamber.footA = { x: 32, y: -5 };
       chamber.footB = { x: -46, y: -5 };
       chamber.handA = { x: 22, y: -21 };
-      chamber.handB = { x: -22, y: -11 };
+      chamber.handB = { x: 2, y: 14 };
+      chamber.armSideB = 1;
 
-      impact.hip = { x: 8, y: -78 };
-      impact.lean = 24;
-      impact.spineBend = 16;
-      impact.turn = 14;
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -81 };
+      mid.lean = 10;
+      mid.turn = 4;
+      mid.rear = true;
+      mid.handA = { x: 20, y: -22 };
+      mid.handB = { x: 28, y: 10 }; // Sweeps wide below chin level before hooking up
+      mid.armSideB = 1;
+
+      impact.hip = { x: 9, y: -79 };
+      impact.lean = 22;
+      impact.spineBend = 15;
+      impact.turn = 16;
       impact.rear = true;
-      impact.footA = { x: 39, y: -5 };
+      impact.footA = { x: 40, y: -5 };
       impact.footB = { x: -55, y: -5 };
-      impact.handA = { x: 22, y: -22 };
-      impact.handB = { x: 44, y: -16 };
+      impact.handA = { x: 18, y: -22 };
+      impact.handB = { x: 48, y: -16 };
       impact.toeB = 0.25;
-      break;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 16;
+      follow.turn = 20;
+      follow.handB = { x: 32, y: -22 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.52 };
     }
+
+    // 3: Front Kick — high knee chamber toward chest, piston snap forward, clean knee re-chamber
+    case 3: {
+      chamber.hip = { x: -4, y: -98 };
+      chamber.lean = -6;
+      chamber.spineBend = -4;
+      chamber.footA = { x: 26, y: -78 };
+      chamber.footB = { x: -10, y: -5 };
+      chamber.handA = { x: 24, y: -18 };
+      chamber.handB = { x: 12, y: -18 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: -2, y: -102 };
+      impact.lean = -20;
+      impact.spineBend = 10;
+      impact.headTilt = -0.06;
+      impact.footA = { x: 96, y: -92 };
+      impact.footB = { x: -11, y: -5 };
+      impact.handA = { x: 4, y: 12 };
+      impact.handB = { x: 28, y: -22 };
+      impact.toeA = -0.1;
+      impact.toeB = -0.04;
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -10;
+      follow.footA = { x: 46, y: -62 };
+      follow.toeA = 0.12;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.38, holdEnd: 0.52 };
+    }
+
+    // 4: Roundhouse — pivoted standing hip, high rear knee chamber, sweeping whip arc & follow-through
+    case 4: {
+      chamber.hip = { x: -4, y: -99 };
+      chamber.lean = -14;
+      chamber.spineBend = -8;
+      chamber.turn = -10;
+      chamber.rear = true;
+      chamber.footA = { x: -10, y: -5 };
+      chamber.footB = { x: 18, y: -98 };
+      chamber.handA = { x: 26, y: -18 };
+      chamber.handB = { x: -14, y: -14 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -24;
+      mid.turn = 8;
+      mid.footB = { x: 56, y: -124 };
+      mid.toeB = -0.2;
+
+      impact.hip = { x: -3, y: -103 };
+      impact.lean = -32;
+      impact.spineBend = 12;
+      impact.headTilt = -0.1;
+      impact.turn = 18;
+      impact.rear = true;
+      impact.footA = { x: -11, y: -5 };
+      impact.footB = { x: 96, y: -118 };
+      impact.handA = { x: 28, y: -22 };
+      impact.handB = { x: -24, y: 6 };
+      impact.toeA = -0.08;
+      impact.toeB = -0.28;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -16;
+      follow.turn = 12;
+      follow.footB = { x: 52, y: -64 };
+      follow.toeB = 0.1;
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.39, holdEnd: 0.54 };
+    }
+
+    // 5: Side Kick — knee tucked tightly across hip, side-turned torso, piston heel thrust
+    case 5: {
+      chamber.hip = { x: -6, y: -98 };
+      chamber.lean = -16;
+      chamber.spineBend = -6;
+      chamber.turn = -12;
+      chamber.footA = { x: 10, y: -82 };
+      chamber.footB = { x: -12, y: -5 };
+      chamber.handA = { x: 22, y: -20 };
+      chamber.handB = { x: -12, y: -16 };
+
+      impact.hip = { x: -4, y: -102 };
+      impact.lean = -36;
+      impact.spineBend = 10;
+      impact.headTilt = -0.08;
+      impact.turn = -14;
+      impact.footA = { x: 100, y: -100 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: 28, y: -18 };
+      impact.handB = { x: -26, y: -8 };
+      impact.toeA = -0.36;
+      impact.toeB = -0.06;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -18;
+      follow.footA = { x: 42, y: -68 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.38, holdEnd: 0.54 };
+    }
+
+    // 6: Uppercut — deep crouch scoop (midSwing sweeps under!), skyward drive, high follow-through (no crouch-rewind!)
     case 6: {
-      chamber.hip = { x: -6, y: -60 };
+      const rearBack = styleId === 1 || styleId === 3;
+      chamber.hip = { x: -6, y: -62 };
       chamber.lean = 26;
-      chamber.spineBend = -16;
+      chamber.spineBend = -14;
       chamber.squash = 0.87;
       chamber.footA = { x: 34, y: -5 };
       chamber.footB = { x: -44, y: -5 };
-      chamber.handA = { x: 16, y: 31 };
+      chamber.handA = { x: 14, y: 26 };
+      chamber.handB = rearBack ? { x: -22, y: -12 } : { x: 22, y: -20 };
+      chamber.armSideA = 1;
+      chamber.armSideB = rearBack ? -1 : 1;
 
-      impact.hip = { x: 7, y: -96 };
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -76 };
+      mid.lean = 10;
+      mid.squash = 0.96;
+      mid.handA = { x: 48, y: 8 };
+
+      impact.hip = { x: 8, y: -96 };
       impact.lean = -8;
       impact.spineBend = 16;
       impact.headTilt = -0.18;
       impact.squash = 1.07;
       impact.footA = { x: 34, y: -5 };
       impact.footB = { x: -34, y: -5 };
-      impact.handA = { x: 64, y: -42 };
-      impact.handB = { x: 19, y: -16 };
+      impact.handA = { x: 60, y: -48 };
+      impact.handB = rearBack ? { x: -24, y: -10 } : { x: 18, y: -18 };
       impact.toeB = 0.22;
-      break;
-    }
-    // Standing Kicks (matches screenshot 3: planted support leg stands straight & firm ~172°!)
-    case 3:
-    case 4:
-    case 5: {
-      chamber.hip = { x: -4, y: -99 };
-      chamber.lean = -10;
-      chamber.spineBend = -6;
-      chamber.footA = { x: 34, y: -95 };
-      chamber.footB = { x: -10, y: -5 };
-      chamber.handA = { x: 25, y: -18 };
+      impact.armSideA = 1;
+      impact.armSideB = rearBack ? -1 : 1;
 
-      impact.hip = { x: -4, y: -103 };
-      impact.lean = id === 3 ? -20 : -30;
-      impact.spineBend = 10;
-      impact.headTilt = -0.08;
-      impact.footA = { x: 96, y: id === 3 ? -96 : id === 4 ? -118 : -104 };
-      impact.footB = { x: -11, y: -5 }; // Straight vertical pillar support leg
-      impact.handA = { x: -19, y: 4 };
-      impact.handB = { x: 29, y: -22 };
-      impact.toeA = id === 3 ? -0.08 : -0.25;
-      impact.toeB = -0.05;
-      if (id === 4) {
-        chamber.footA = { x: 28, y: -112 };
-        impact.turn = 16;
-        impact.rear = true;
-        impact.footB = { ...impact.footA };
-        impact.footA = { x: -11, y: -5 };
-        impact.toeB = -0.25;
-        impact.toeA = -0.05;
-      }
-      break;
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 4, y: -93 };
+      follow.lean = 2;
+      follow.squash = 1.01;
+      follow.headTilt = -0.06;
+      follow.handA = { x: 42, y: -32 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.19, snapEnd: 0.37, holdEnd: 0.52 };
     }
-    case 8: {
-      chamber.hip = { x: -8, y: -54 };
-      chamber.lean = 10;
-      chamber.spineBend = 8;
+
+    // 7: Palm Strike — double-hand hip coil, explosive open-palm lunging thrust
+    case 7: {
+      chamber.hip = { x: -12, y: -78 };
+      chamber.lean = -12;
+      chamber.spineBend = -12;
       chamber.squash = 0.92;
-      chamber.footA = { x: 16, y: -18 };
-      chamber.footB = { x: -24, y: -5 };
-      chamber.handA = { x: 24, y: -10 };
-      chamber.handB = { x: -18, y: 26 };
+      chamber.turn = -10;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: -12, y: 10 };
+      chamber.handB = { x: 26, y: -6 };
 
-      impact.hip = { x: -6, y: -36 };
+      impact.hip = { x: 14, y: -75 };
+      impact.lean = 28;
+      impact.spineBend = 18;
+      impact.headTilt = 0.12;
+      impact.turn = 12;
+      impact.footA = { x: 44, y: -5 };
+      impact.footB = { x: -58, y: -5 };
+      impact.handA = { x: 78, y: -8 };
+      impact.handB = { x: -14, y: 10 };
+      impact.toeB = 0.26;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 10, y: -80 };
+      follow.lean = 18;
+      follow.handA = { x: 54, y: -12 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.38, holdEnd: 0.54 };
+    }
+
+    // 8: Sweep — deep crouched dragon sweep, legSideB=1 keeps support knee above floor, sweeping front leg arc
+    case 8: {
+      chamber.hip = { x: -8, y: -50 };
+      chamber.lean = 12;
+      chamber.spineBend = 8;
+      chamber.squash = 0.9;
+      chamber.footA = { x: -18, y: -12 };
+      chamber.footB = { x: -16, y: -5 };
+      chamber.handA = { x: 26, y: -10 };
+      chamber.handB = { x: -18, y: 24 };
+      chamber.legSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: -6, y: -38 };
+      mid.lean = -14;
+      mid.footA = { x: 34, y: -6 };
+      mid.footB = { x: -20, y: -5 };
+      mid.handB = { x: -22, y: 52 };
+      mid.legSideB = 1;
+
+      impact.hip = { x: -4, y: -36 };
       impact.lean = -28;
       impact.spineBend = 8;
-      impact.headTilt = 0.24;
-      impact.footA = { x: 92, y: -6 };
+      impact.headTilt = 0.22;
+      impact.footA = { x: 92, y: -5 };
       impact.footB = { x: -22, y: -5 };
-      impact.handA = { x: 24, y: -8 };
-      impact.handB = { x: -24, y: 74 };
-      impact.toeA = -0.1;
+      impact.handA = { x: 26, y: -12 };
+      impact.handB = { x: -22, y: 58 };
+      impact.toeA = -0.12;
       impact.toeB = 0;
       impact.legSideA = -1;
-      impact.legSideB = -1;
-      break;
+      impact.legSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: -4, y: -54 };
+      follow.lean = -10;
+      follow.footA = { x: 52, y: -10 };
+      follow.handB = { x: -12, y: 26 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.4, holdEnd: 0.56 };
     }
-    // Flying Kick (matches screenshot 7: tucked lower rear leg beneath hip, straight horizontal kick)
+
+    // 9: Flying Kick — forward leap with dominant leg straight to face and supporting leg angular
     case 9: {
-      const r = baseFrame({ x: 0, y: -76 }, -8, { x: 29, y: -40 }, { x: -27, y: -27 });
-      const c = baseFrame(
-        { x: -4, y: -64 },
-        -18,
-        { x: 29, y: -88 },
-        { x: -24, y: -32 },
-        { x: 30, y: -20 },
-        { x: -15, y: 12 }
-      );
-      c.spineBend = -10;
-      const imp = baseFrame(
-        { x: 0, y: -62 },
-        -26,
-        { x: 102, y: -65 },
-        { x: -20, y: -22 },
-        { x: 34, y: -12 },
-        { x: -44, y: 12 },
-        -0.08,
-        0.45
-      );
-      imp.tuck = true;
+      const r = baseFrame({ x: 0, y: -76 }, -10, { x: 30, y: -48 }, { x: -24, y: -24 }, { x: 34, y: -18 }, { x: -24, y: 6 }, 0.1, 0.38);
+      const c = baseFrame({ x: -2, y: -74 }, -18, { x: 38, y: -82 }, { x: -24, y: -22 }, { x: 28, y: -20 }, { x: -26, y: 8 }, 0.05, 0.4);
+      c.spineBend = -6;
+      const imp = baseFrame({ x: 0, y: -72 }, -26, { x: 103, y: -82 }, { x: -24, y: -20 }, { x: 38, y: -16 }, { x: -34, y: 8 }, -0.14, 0.42);
       imp.spineBend = 10;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -18;
+      follow.footA = { x: 84, y: -64 };
+      follow.footB = { x: -24, y: -22 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: r, coilEnd: 0.14, snapEnd: 0.28, holdEnd: 0.7, followEnd: 0.9 };
     }
+
+    // 10: Low Body Punch — crisp slip-and-dig solar-plexus shot
+    case 10: {
+      chamber.hip = { x: -7, y: -72 };
+      chamber.lean = 10;
+      chamber.spineBend = -6;
+      chamber.squash = 0.91;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -44, y: -5 };
+      chamber.handA = { x: -8, y: 8 };
+      chamber.handB = { x: 20, y: -21 };
+
+      impact.hip = { x: 10, y: -68 };
+      impact.lean = 30;
+      impact.spineBend = 16;
+      impact.headTilt = 0.14;
+      impact.turn = 8;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -56, y: -5 };
+      impact.handA = { x: 74, y: 6 };
+      impact.handB = { x: 18, y: -21 };
+      impact.toeB = 0.24;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 6, y: -76 };
+      follow.lean = 18;
+      follow.handA = { x: 48, y: 0 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.35, holdEnd: 0.5 };
+    }
+
+    // 11: Rising Knee Finisher — coiled launch -> spear knee driving skyward -> smooth descent
     case 11: {
-      const r = baseFrame({ x: 0, y: -82 }, 0, { x: 26, y: -49 }, { x: -24, y: -5 });
-      const c = baseFrame({ x: -4, y: -76 }, 10, { x: 27, y: -84 }, { x: -25, y: 8 });
+      const r = baseFrame({ x: 0, y: -82 }, 0, { x: 26, y: -49 }, { x: -24, y: -5 }, { x: 24, y: -18 }, { x: -16, y: 0 });
+      r.armSideB = -1;
+      const c = baseFrame({ x: -4, y: -74 }, 14, { x: 26, y: -76 }, { x: -24, y: 6 }, { x: 22, y: -22 }, { x: -14, y: 4 });
       c.spineBend = -12;
-      const imp = baseFrame(
-        { x: 12, y: -77 },
-        12,
-        { x: 6, y: -68 },
-        { x: -16, y: 27 },
-        { x: -18, y: 2 },
-        { x: 30, y: -26 },
-        0.55,
-        0.6
-      );
+      c.armSideB = -1;
+      const imp = baseFrame({ x: 12, y: -77 }, 14, { x: 26, y: -52 }, { x: -16, y: 26 }, { x: 8, y: 4 }, { x: -24, y: -18 }, 0.55, 0.55);
       imp.knee = true;
       imp.spineBend = 16;
-      return [r, c, imp];
+      imp.armSideA = 1;
+      imp.armSideB = -1;
+      const follow = cloneFrame(imp);
+      follow.lean = 6;
+      follow.hip = { x: 6, y: -80 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: r, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.58 };
     }
+
+    // 12: High Crescent Kick — wide outer sweep -> overhead apex -> sweeping downward arc
     case 12: {
-      const c = baseFrame(
-        { x: -4, y: -100 },
-        -12,
-        { x: 29, y: -115 },
-        { x: -12, y: -5 },
-        { x: 26, y: -22 },
-        { x: 14, y: -11 }
-      );
-      c.spineBend = -10;
-      const imp = baseFrame(
-        { x: -4, y: -103 },
-        -38,
-        { x: 64, y: -182 },
-        { x: -12, y: -5 },
-        { x: -45, y: 17 },
-        { x: 31, y: -24 },
-        -0.64,
-        -0.12
-      );
-      imp.spineBend = 16;
-      return [ready, c, imp];
+      chamber.hip = { x: -4, y: -99 };
+      chamber.lean = -10;
+      chamber.spineBend = -8;
+      chamber.footA = { x: 46, y: -78 };
+      chamber.footB = { x: -12, y: -5 };
+      chamber.handA = { x: 26, y: -22 };
+      chamber.handB = { x: 14, y: -11 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -26;
+      mid.footA = { x: 86, y: -144 };
+      mid.toeA = -0.45;
+
+      impact.hip = { x: -4, y: -103 };
+      impact.lean = -38;
+      impact.spineBend = 16;
+      impact.footA = { x: 64, y: -182 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: -45, y: 17 };
+      impact.handB = { x: 31, y: -24 };
+      impact.toeA = -0.64;
+      impact.toeB = -0.12;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footA = { x: 76, y: -86 };
+      follow.toeA = 0.2;
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.52 };
     }
+
+    // 13: Wuxia Sky-Rider Kick — athletic forward jump kick with straight face-level leg & angled support leg
     case 13: {
-      const r = baseFrame({ x: 0, y: -76 }, -8, { x: 25, y: -35 }, { x: -32, y: -30 });
-      const c = baseFrame(
-        { x: -6, y: -65 },
-        -26,
-        { x: 38, y: -85 },
-        { x: -26, y: -34 },
-        { x: 24, y: -20 },
-        { x: -30, y: 12 }
-      );
-      c.spineBend = -14;
-      const imp = baseFrame(
-        { x: 0, y: -65 },
-        -52,
-        { x: 103, y: -66 },
-        { x: -24, y: -34 },
-        { x: 46, y: -15 },
-        { x: -55, y: 5 },
-        -0.05,
-        0.45
-      );
-      imp.tuck = true;
-      imp.spineBend = 16;
-      return [r, c, imp];
+      const r = baseFrame({ x: 0, y: -76 }, -10, { x: 30, y: -52 }, { x: -24, y: -24 }, { x: 34, y: -18 }, { x: -24, y: 6 }, 0.08, 0.38);
+      r.armSideB = -1;
+      const c = baseFrame({ x: -4, y: -74 }, -18, { x: 38, y: -84 }, { x: -24, y: -22 }, { x: 26, y: -20 }, { x: -28, y: 8 }, 0.02, 0.4);
+      c.spineBend = -8;
+      c.armSideB = -1;
+      const imp = baseFrame({ x: 0, y: -72 }, -26, { x: 104, y: -84 }, { x: -24, y: -20 }, { x: 42, y: -16 }, { x: -38, y: 6 }, -0.16, 0.44);
+      imp.spineBend = 10;
+      imp.armSideB = -1;
+      const follow = cloneFrame(imp);
+      follow.lean = -16;
+      follow.footA = { x: 84, y: -62 };
+      follow.footB = { x: -24, y: -22 };
+      follow.handB = { x: -28, y: 10 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: r, coilEnd: 0.12, snapEnd: 0.24, holdEnd: 0.72, followEnd: 0.92 };
     }
+
+    // 14: Driving Elbow — tight folded forearm smash driving across centerline
     case 14: {
-      const c = baseFrame(
-        { x: -6, y: -84 },
-        -16,
-        { x: 30, y: -5 },
-        { x: -42, y: -5 },
-        { x: -8, y: -27 },
-        { x: 13, y: -18 }
-      );
-      c.spineBend = -12;
-      const imp = baseFrame(
-        { x: 10, y: -79 },
-        28,
-        { x: 39, y: -5 },
-        { x: -52, y: -5 },
-        { x: 32, y: -27 },
-        { x: 3, y: -15 }
-      );
-      imp.turn = 14;
-      imp.spineBend = 18;
-      return [ready, c, imp];
+      chamber.hip = { x: -7, y: -83 };
+      chamber.lean = -14;
+      chamber.spineBend = -12;
+      chamber.turn = -10;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -42, y: -5 };
+      chamber.handA = { x: 6, y: -18 };
+      chamber.handB = { x: 18, y: -18 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: 12, y: -78 };
+      impact.lean = 28;
+      impact.spineBend = 18;
+      impact.turn = 14;
+      impact.footA = { x: 40, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 24, y: -26 }; // Folded across neck/chin so lead elbow spears cleanly forward!
+      impact.handB = { x: 4, y: -14 };
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 18;
+      follow.turn = 12;
+      follow.handA = { x: 20, y: -22 };
+      follow.armSideA = 1;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.52 };
     }
+
+    // 15: Twin Dragon Palms — deep horse-stance double recoil -> roaring twin-palm surge
     case 15: {
-      const c = baseFrame(
-        { x: -10, y: -78 },
-        -16,
-        { x: 33, y: -5 },
-        { x: -44, y: -5 },
-        { x: -3, y: 12 },
-        { x: -10, y: 16 }
-      );
-      c.spineBend = -16;
-      c.squash = 0.9;
-      const imp = baseFrame(
-        { x: 12, y: -79 },
-        30,
-        { x: 42, y: -5 },
-        { x: -56, y: -5 },
-        { x: 78, y: -12 },
-        { x: 66, y: 3 }
-      );
-      imp.straight = true;
-      imp.turn = 5;
-      imp.spineBend = 20;
-      return [ready, c, imp];
+      chamber.hip = { x: -10, y: -74 };
+      chamber.lean = -14;
+      chamber.spineBend = -14;
+      chamber.squash = 0.89;
+      chamber.footA = { x: 33, y: -5 };
+      chamber.footB = { x: -44, y: -5 };
+      chamber.handA = { x: -10, y: 12 };
+      chamber.handB = { x: -16, y: 16 };
+
+      impact.hip = { x: 14, y: -78 };
+      impact.lean = 30;
+      impact.spineBend = 20;
+      impact.turn = 5;
+      impact.footA = { x: 44, y: -5 };
+      impact.footB = { x: -58, y: -5 };
+      impact.handA = { x: 78, y: -12 };
+      impact.handB = { x: 70, y: 4 };
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 20;
+      follow.handA = { x: 56, y: -14 };
+      follow.handB = { x: 48, y: 0 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.38, holdEnd: 0.56 };
     }
+
+    // 16: Spinning Heel Finisher — smooth 3D yaw-spin into high sweeping airborne heel
     case 16: {
-      const r = baseFrame({ x: 0, y: -77 }, -8, { x: 20, y: -32 }, { x: -28, y: -20 });
-      const c = baseFrame(
-        { x: 0, y: -68 },
-        25,
-        { x: 26, y: -105 },
-        { x: -25, y: -44 },
-        { x: -42, y: -12 },
-        { x: 28, y: 8 }
-      );
-      const imp = baseFrame(
-        { x: 4, y: -60 },
-        -38,
-        { x: 103, y: -85 },
-        { x: -24, y: -30 },
-        { x: -37, y: 14 },
-        { x: 25, y: -28 },
-        -0.15,
-        0.4
-      );
+      const r = baseFrame({ x: 0, y: -78 }, -8, { x: 20, y: -32 }, { x: -28, y: -20 });
+      r.tuck = true;
+      const c = baseFrame({ x: 0, y: -68 }, 20, { x: 22, y: -96 }, { x: -20, y: -32 }, { x: -38, y: -12 }, { x: 28, y: 8 });
+      c.tuck = true;
+      const imp = baseFrame({ x: 4, y: -62 }, -36, { x: 103, y: -86 }, { x: -22, y: -30 }, { x: -37, y: 14 }, { x: 25, y: -28 }, -0.15, 0.4);
       imp.tuck = true;
       imp.spineBend = 18;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -16;
+      follow.footA = { x: 72, y: -42 };
+      return {
+        ready: r,
+        chamber: c,
+        impact: imp,
+        followThrough: follow,
+        recover: r,
+        coilEnd: 0.2,
+        snapEnd: 0.4,
+        holdEnd: 0.6,
+        spinMode: 'yawFull',
+        spinRange: [0.06, 0.34],
+      };
     }
+
+    // 17: Heavenly Axe Descent — vertical overhead leg lift -> crushing downward heel chop
     case 17: {
-      const r = baseFrame({ x: 0, y: -70 }, -8, { x: 20, y: -47 }, { x: -22, y: -40 });
-      const c = baseFrame(
-        { x: 0, y: -70 },
-        -25,
-        { x: 34, y: -168 },
-        { x: -36, y: -47 },
-        { x: -32, y: 16 },
-        { x: 23, y: -28 }
-      );
+      const r = baseFrame({ x: 0, y: -72 }, -8, { x: 20, y: -47 }, { x: -22, y: -40 });
+      r.tuck = true;
+      const c = baseFrame({ x: 0, y: -70 }, -26, { x: 34, y: -168 }, { x: -30, y: -36 }, { x: -32, y: 16 }, { x: 23, y: -28 });
+      c.tuck = true;
       c.spineBend = -16;
-      const imp = baseFrame(
-        { x: 8, y: -65 },
-        38,
-        { x: 62, y: 17 },
-        { x: -35, y: -44 },
-        { x: -38, y: 4 },
-        { x: 25, y: -25 },
-        0.75,
-        0.3
-      );
+      const mid = cloneFrame(c);
+      mid.lean = 6;
+      mid.footA = { x: 90, y: -96 };
+      const imp = baseFrame({ x: 8, y: -65 }, 38, { x: 64, y: 16 }, { x: -30, y: -34 }, { x: -38, y: 4 }, { x: 25, y: -25 }, 0.72, 0.3);
       imp.tuck = true;
       imp.spineBend = 20;
-      return [r, c, imp];
+      return { ready: r, chamber: c, midSwing: mid, impact: imp, recover: r, coilEnd: 0.24, snapEnd: 0.42, holdEnd: 0.66 };
     }
-    // Back Kick
+
+    // 18: Back Kick — torso pivots forward, peeks over shoulder, blasts heel backward
     case 18: {
-      const r = baseFrame({ x: 0, y: -86 }, 14, { x: 16, y: -5 }, { x: -24, y: -5 });
-      const c = baseFrame(
-        { x: 0, y: -88 },
-        34,
-        { x: -26, y: -56 },
-        { x: 12, y: -5 },
-        { x: 24, y: -10 },
-        { x: -8, y: 14 }
-      );
+      const r = baseFrame({ x: 0, y: -86 }, 12, { x: 16, y: -5 }, { x: -24, y: -5 });
+      const c = baseFrame({ x: 0, y: -88 }, 34, { x: -26, y: -58 }, { x: 12, y: -5 }, { x: 24, y: -10 }, { x: -8, y: 14 });
       c.spineBend = -8;
       c.legSideA = -1;
-      const imp = baseFrame(
-        { x: 2, y: -86 },
-        58,
-        { x: -96, y: -82 },
-        { x: 16, y: -5 },
-        { x: 28, y: 8 },
-        { x: -16, y: 22 },
-        0.15,
-        0
-      );
+      const imp = baseFrame({ x: 2, y: -86 }, 56, { x: -96, y: -84 }, { x: 16, y: -5 }, { x: 28, y: 8 }, { x: -16, y: 22 }, 0.15, 0);
       imp.backKick = true;
       imp.legSideA = -1;
       imp.legSideB = -1;
       imp.spineBend = -6;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = 32;
+      follow.footA = { x: -36, y: -48 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, coilEnd: 0.19, snapEnd: 0.37, holdEnd: 0.54 };
     }
-    // 19: High Face Kick Finisher (rear leg snaps cleanly to opponent's head)
+
+    // 19: Face Kick — sweeping high rear head kick with crisp arc & descent follow-through
     case 19: {
-      const c = baseFrame(
-        { x: -4, y: -100 },
-        -14,
-        { x: -10, y: -5 },
-        { x: 32, y: -116 },
-        { x: 24, y: -18 },
-        { x: 12, y: -10 }
-      );
-      c.spineBend = -10;
-      const imp = baseFrame(
-        { x: -2, y: -103 },
-        -34,
-        { x: -11, y: -5 },
-        { x: 96, y: -144 },
-        { x: 28, y: -22 },
-        { x: -24, y: 6 },
-        -0.05,
-        -0.36
-      );
-      imp.rear = true;
-      imp.turn = 14;
-      imp.spineBend = 14;
-      return [ready, c, imp];
+      chamber.hip = { x: -4, y: -99 };
+      chamber.lean = -14;
+      chamber.spineBend = -10;
+      chamber.rear = true;
+      chamber.footA = { x: -10, y: -5 };
+      chamber.footB = { x: 24, y: -106 };
+      chamber.handA = { x: 24, y: -18 };
+      chamber.handB = { x: -10, y: -10 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -26;
+      mid.turn = 10;
+      mid.footB = { x: 64, y: -138 };
+
+      impact.hip = { x: -2, y: -103 };
+      impact.lean = -34;
+      impact.spineBend = 14;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: -11, y: -5 };
+      impact.footB = { x: 96, y: -144 };
+      impact.handA = { x: 28, y: -22 };
+      impact.handB = { x: -24, y: 6 };
+      impact.toeA = -0.05;
+      impact.toeB = -0.36;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -18;
+      follow.footB = { x: 56, y: -74 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.19, snapEnd: 0.38, holdEnd: 0.54 };
     }
-    // 20: Rising Ascent Kick (body hit on ascent — lead leg snaps forward-up as fighter launches)
+
+    // 20: Rising Ascent Kick — springboard forward leap to face height with straight dominant leg
     case 20: {
-      const r = baseFrame({ x: 0, y: -74 }, 10, { x: 26, y: -22 }, { x: -24, y: -20 });
-      const c = baseFrame(
-        { x: 0, y: -72 },
-        -6,
-        { x: 30, y: -76 },
-        { x: -22, y: -32 },
-        { x: 28, y: -18 },
-        { x: -16, y: 10 }
-      );
-      c.spineBend = -8;
-      const imp = baseFrame(
-        { x: 4, y: -70 },
-        -16,
-        { x: 88, y: -96 },
-        { x: -20, y: -26 },
-        { x: -22, y: 10 },
-        { x: 30, y: -22 },
-        -0.16,
-        0.45
-      );
-      imp.tuck = true;
-      imp.spineBend = 12;
-      return [r, c, imp];
+      const r = baseFrame({ x: 0, y: -78 }, 4, { x: 28, y: -32 }, { x: -26, y: -20 }, { x: 28, y: -18 }, { x: -18, y: 6 }, 0.1, 0.35);
+      const c = baseFrame({ x: 0, y: -76 }, -10, { x: 36, y: -80 }, { x: -24, y: -22 }, { x: 28, y: -18 }, { x: -22, y: 8 }, 0.04, 0.4);
+      c.spineBend = -6;
+      const imp = baseFrame({ x: 2, y: -74 }, -22, { x: 103, y: -86 }, { x: -24, y: -22 }, { x: -26, y: 8 }, { x: 34, y: -18 }, -0.16, 0.42);
+      imp.spineBend = 10;
+      const follow = cloneFrame(imp);
+      follow.lean = -18;
+      follow.footA = { x: 88, y: -76 };
+      follow.footB = { x: -24, y: -22 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.14, snapEnd: 0.34, holdEnd: 0.68, followEnd: 0.94 };
     }
-    // 21: Air Face Kick L (lead leg snap kick to face in mid-air)
+
+    // 21: Air Face Kick L — horizontal face-level straight lead leg kick, angled support leg
     case 21: {
-      const r = baseFrame({ x: 0, y: -68 }, -14, { x: 26, y: -74 }, { x: -20, y: -26 });
-      r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -66 },
-        -20,
-        { x: 36, y: -108 },
-        { x: -18, y: -26 },
-        { x: 26, y: -22 },
-        { x: -20, y: 8 }
-      );
-      c.tuck = true;
-      const imp = baseFrame(
-        { x: 2, y: -64 },
-        -28,
-        { x: 98, y: -136 },
-        { x: -20, y: -24 },
-        { x: -26, y: 8 },
-        { x: 30, y: -20 },
-        -0.28,
-        0.42
-      );
-      imp.tuck = true;
-      imp.spineBend = 12;
-      return [r, c, imp];
+      const r = baseFrame({ x: 2, y: -72 }, -18, { x: 42, y: -78 }, { x: -24, y: -22 }, { x: 28, y: -18 }, { x: -22, y: 6 }, -0.05, 0.4);
+      const c = baseFrame({ x: 0, y: -72 }, -22, { x: 52, y: -82 }, { x: -24, y: -22 }, { x: 28, y: -18 }, { x: -24, y: 6 }, -0.1, 0.42);
+      const imp = baseFrame({ x: 2, y: -72 }, -26, { x: 104, y: -80 }, { x: -24, y: -20 }, { x: -28, y: 6 }, { x: 34, y: -18 }, -0.16, 0.42);
+      imp.spineBend = 10;
+      const follow = cloneFrame(imp);
+      follow.lean = -20;
+      follow.footA = { x: 86, y: -74 };
+      follow.footB = { x: -24, y: -22 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.14, snapEnd: 0.32, holdEnd: 0.7, followEnd: 0.94 };
     }
-    // 22: Air Face Kick R (rear leg alternating snap kick to face in mid-air)
+
+    // 22: Air Face Kick R — horizontal face-level straight rear leg kick, angled support leg
     case 22: {
-      const r = baseFrame({ x: 0, y: -68 }, -14, { x: -20, y: -26 }, { x: 26, y: -74 });
+      const r = baseFrame({ x: 2, y: -72 }, -18, { x: -24, y: -22 }, { x: 42, y: -78 }, { x: 28, y: -18 }, { x: -22, y: 6 }, 0.4, -0.05);
       r.rear = true;
-      r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -66 },
-        -22,
-        { x: -18, y: -26 },
-        { x: 38, y: -110 },
-        { x: 28, y: -22 },
-        { x: -22, y: 8 }
-      );
+      const c = baseFrame({ x: 0, y: -72 }, -22, { x: -24, y: -22 }, { x: 52, y: -82 }, { x: 28, y: -18 }, { x: -24, y: 6 }, 0.42, -0.1);
       c.rear = true;
-      c.tuck = true;
-      const imp = baseFrame(
-        { x: 2, y: -64 },
-        -32,
-        { x: -20, y: -24 },
-        { x: 100, y: -138 },
-        { x: 30, y: -22 },
-        { x: -28, y: 8 },
-        0.42,
-        -0.3
-      );
+      const imp = baseFrame({ x: 2, y: -72 }, -26, { x: -24, y: -20 }, { x: 104, y: -80 }, { x: 34, y: -18 }, { x: -28, y: 6 }, 0.42, -0.16);
       imp.rear = true;
-      imp.tuck = true;
-      imp.turn = 14;
-      imp.spineBend = 14;
-      return [r, c, imp];
-    }
-    // 23: Air Tempest Kick (3rd rapid face kick finisher before gravity drops)
-    case 23: {
-      const r = baseFrame({ x: 0, y: -68 }, -18, { x: -20, y: -26 }, { x: 30, y: -88 });
-      r.rear = true;
-      r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -66 },
-        -26,
-        { x: -18, y: -26 },
-        { x: 42, y: -120 },
-        { x: 28, y: -24 },
-        { x: -24, y: 10 }
-      );
-      c.rear = true;
-      c.tuck = true;
-      const imp = baseFrame(
-        { x: 4, y: -63 },
-        -40,
-        { x: -22, y: -24 },
-        { x: 106, y: -144 },
-        { x: 32, y: -24 },
-        { x: -34, y: 10 },
-        0.45,
-        -0.38
-      );
-      imp.rear = true;
-      imp.tuck = true;
-      imp.turn = 18;
-      imp.spineBend = 18;
-      return [r, c, imp];
-    }
-    // 24: Mountain - Shoulder Barge (heavy forward-driving shoulder/forearm ram)
-    case 24: {
-      const c = baseFrame(
-        { x: -12, y: -70 },
-        -10,
-        { x: 32, y: -5 },
-        { x: -46, y: -5 },
-        { x: 18, y: -10 },
-        { x: -12, y: 14 }
-      );
-      c.spineBend = -12;
-      c.squash = 0.9;
-      const imp = baseFrame(
-        { x: 16, y: -75 },
-        34,
-        { x: 42, y: -5 },
-        { x: -58, y: -5 },
-        { x: 16, y: -6 },
-        { x: -14, y: 12 },
-        0,
-        0.24
-      );
       imp.turn = 12;
-      imp.spineBend = 16;
-      return [ready, c, imp];
-    }
-    // 25: Mountain - Iron Haymaker (crushing bent rear-arm overhand hook while lead arm guards chin)
-    case 25: {
-      const c = baseFrame(
-        { x: -12, y: -78 },
-        -18,
-        { x: 34, y: -5 },
-        { x: -48, y: -5 },
-        { x: 22, y: -21 },
-        { x: -26, y: -12 }
-      );
-      c.spineBend = -16;
-      const imp = baseFrame(
-        { x: 12, y: -75 },
-        28,
-        { x: 42, y: -5 },
-        { x: -56, y: -5 },
-        { x: 22, y: -22 },
-        { x: 46, y: -16 },
-        0,
-        0.25
-      );
-      imp.rear = true;
-      imp.turn = 14;
-      imp.spineBend = 18;
-      return [ready, c, imp];
-    }
-    // 26: Crane - Crane Whip (fast high-snapping lead strike while rear arm guards chin)
-    case 26: {
-      const c = baseFrame(
-        { x: -4, y: -85 },
-        -6,
-        { x: 28, y: -5 },
-        { x: -34, y: -5 },
-        { x: 6, y: -20 },
-        { x: 18, y: -21 }
-      );
-      c.spineBend = -6;
-      const imp = baseFrame(
-        { x: 6, y: -84 },
-        16,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 74, y: -24 },
-        { x: 18, y: -21 },
-        0,
-        0.18
-      );
-      imp.straight = true;
-      imp.turn = 6;
       imp.spineBend = 10;
-      return [ready, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -20;
+      follow.footA = { x: -24, y: -22 };
+      follow.footB = { x: 86, y: -74 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.14, snapEnd: 0.32, holdEnd: 0.7, followEnd: 0.94 };
     }
-    // 27: Crane - Swallow Crescent (graceful sweeping high-arcing crescent kick)
-    case 27: {
-      const c = baseFrame(
-        { x: -4, y: -100 },
-        -10,
-        { x: 30, y: -110 },
-        { x: -12, y: -5 },
-        { x: 22, y: -20 },
-        { x: -20, y: -12 }
-      );
-      c.spineBend = -8;
-      const imp = baseFrame(
-        { x: -2, y: -104 },
-        -30,
-        { x: 86, y: -148 },
-        { x: -12, y: -5 },
-        { x: -30, y: -6 },
-        { x: 32, y: -22 },
-        -0.42,
-        -0.08
-      );
-      imp.spineBend = 14;
-      return [ready, c, imp];
-    }
-    // 28: Tiger - Tiger Claw (lunging lead jab/claw while rear hand holds high chin guard)
-    case 28: {
-      const c = baseFrame(
-        { x: -10, y: -70 },
-        10,
-        { x: 34, y: -5 },
-        { x: -46, y: -5 },
-        { x: 10, y: 2 },
-        { x: 18, y: -20 }
-      );
-      c.squash = 0.9;
-      c.spineBend = -10;
-      const imp = baseFrame(
-        { x: 14, y: -69 },
-        32,
-        { x: 44, y: -5 },
-        { x: -56, y: -5 },
-        { x: 74, y: -10 },
-        { x: 18, y: -20 },
-        0,
-        0.24
-      );
-      imp.straight = true;
-      imp.turn = 8;
-      imp.spineBend = 16;
-      return [ready, c, imp];
-    }
-    // 29: Tiger - Fang Hook (ferocious bent rear-arm claw hook while lead hand guards chin)
-    case 29: {
-      const c = baseFrame(
-        { x: -8, y: -72 },
-        -8,
-        { x: 34, y: -5 },
-        { x: -44, y: -5 },
-        { x: 22, y: -21 },
-        { x: -22, y: -6 }
-      );
-      c.spineBend = -12;
-      const imp = baseFrame(
-        { x: 10, y: -73 },
-        26,
-        { x: 42, y: -5 },
-        { x: -54, y: -5 },
-        { x: 22, y: -22 },
-        { x: 44, y: -12 },
-        0,
-        0.24
-      );
+
+    // 23: Air Tempest Kick — flying straight rear-leg kick at face height with clean angular support leg
+    case 23: {
+      const r = baseFrame({ x: 2, y: -72 }, -20, { x: -24, y: -22 }, { x: 44, y: -80 }, { x: 30, y: -18 }, { x: -24, y: 6 }, 0.4, -0.05);
+      r.rear = true;
+      const c = baseFrame({ x: 0, y: -72 }, -24, { x: -24, y: -22 }, { x: 54, y: -84 }, { x: 30, y: -20 }, { x: -28, y: 8 }, 0.42, -0.12);
+      c.rear = true;
+      const imp = baseFrame({ x: 4, y: -71 }, -28, { x: -24, y: -20 }, { x: 106, y: -82 }, { x: 36, y: -18 }, { x: -34, y: 8 }, 0.44, -0.18);
       imp.rear = true;
-      imp.turn = 14;
-      imp.spineBend = 16;
-      return [ready, c, imp];
-    }
-    // 30: Shadow - Mist Thrust (razor-fast straight lead thrust while rear arm holds high guard)
-    case 30: {
-      const c = baseFrame(
-        { x: -6, y: -78 },
-        4,
-        { x: 30, y: -5 },
-        { x: -40, y: -5 },
-        { x: 8, y: -11 },
-        { x: 18, y: -21 }
-      );
-      c.spineBend = -6;
-      const imp = baseFrame(
-        { x: 12, y: -74 },
-        28,
-        { x: 40, y: -5 },
-        { x: -52, y: -5 },
-        { x: 75, y: -15 },
-        { x: 18, y: -21 },
-        0,
-        0.22
-      );
-      imp.straight = true;
-      imp.turn = 6;
-      imp.spineBend = 14;
-      return [ready, c, imp];
-    }
-    // 31: Shadow - Eclipse Snap Kick (lightning-quick low-to-high snap kick)
-    case 31: {
-      const c = baseFrame(
-        { x: -2, y: -96 },
-        -8,
-        { x: 28, y: -92 },
-        { x: -10, y: -5 },
-        { x: 24, y: -16 },
-        { x: -22, y: 10 }
-      );
-      c.spineBend = -6;
-      const imp = baseFrame(
-        { x: -2, y: -100 },
-        -28,
-        { x: 96, y: -124 },
-        { x: -10, y: -5 },
-        { x: 28, y: -14 },
-        { x: -26, y: 10 },
-        -0.28,
-        -0.05
-      );
+      imp.turn = 16;
       imp.spineBend = 12;
-      return [ready, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -20;
+      follow.footA = { x: -24, y: -22 };
+      follow.footB = { x: 88, y: -72 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.14, snapEnd: 0.3, holdEnd: 0.72, followEnd: 0.94 };
     }
-    // 32: Dash Belly Punch (swift low forward dash punch straight to opponent's stomach)
+
+    // 24: Mountain — Shoulder Barge (crushing low-stance shoulder/forearm ram with tucked guard fist)
+    case 24: {
+      chamber.hip = { x: -12, y: -70 };
+      chamber.lean = -10;
+      chamber.spineBend = -12;
+      chamber.squash = 0.9;
+      chamber.footA = { x: 32, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: 8, y: -12 };
+      chamber.handB = { x: -14, y: 12 };
+
+      impact.hip = { x: 18, y: -74 };
+      impact.lean = 36;
+      impact.spineBend = 16;
+      impact.turn = 14;
+      impact.footA = { x: 44, y: -5 };
+      impact.footB = { x: -60, y: -5 };
+      impact.handA = { x: 22, y: -18 }; // Tucked tightly across chest so elbow & shoulder spear forward!
+      impact.handB = { x: -16, y: 12 };
+      impact.toeB = 0.25;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 12, y: -80 };
+      follow.lean = 22;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.54 };
+    }
+
+    // 25: Mountain — Iron Haymaker (heavy looping rear overhand hook with wide sweep)
+    case 25: {
+      chamber.hip = { x: -12, y: -78 };
+      chamber.lean = -18;
+      chamber.spineBend = -16;
+      chamber.turn = -12;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -48, y: -5 };
+      chamber.handA = { x: 22, y: -21 };
+      chamber.handB = { x: -22, y: -14 };
+      chamber.armSideB = -1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -76 };
+      mid.lean = 12;
+      mid.rear = true;
+      mid.turn = 4;
+      mid.handB = { x: 14, y: -36 }; // Overhand arc sweeping over top!
+      mid.armSideB = -1;
+
+      impact.hip = { x: 13, y: -74 };
+      impact.lean = 28;
+      impact.spineBend = 18;
+      impact.turn = 16;
+      impact.rear = true;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -56, y: -5 };
+      impact.handA = { x: 18, y: -22 };
+      impact.handB = { x: 48, y: -14 };
+      impact.toeB = 0.25;
+      impact.armSideB = -1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 18;
+      follow.turn = 20;
+      follow.handB = { x: 32, y: -18 };
+      follow.armSideB = -1;
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.19, snapEnd: 0.38, holdEnd: 0.54 };
+    }
+
+    // 26: Crane — Crane Whip (poised high lead whip strike with rear wing-arm poised)
+    case 26: {
+      chamber.hip = { x: -4, y: -88 };
+      chamber.lean = -6;
+      chamber.spineBend = -6;
+      chamber.footA = { x: 28, y: -5 };
+      chamber.footB = { x: -34, y: -5 };
+      chamber.handA = { x: 6, y: -22 };
+      chamber.handB = { x: -22, y: -14 };
+
+      impact.hip = { x: 7, y: -87 };
+      impact.lean = 16;
+      impact.spineBend = 10;
+      impact.turn = 7;
+      impact.footA = { x: 36, y: -5 };
+      impact.footB = { x: -48, y: -5 };
+      impact.handA = { x: 74, y: -26 };
+      impact.handB = { x: -28, y: -16 };
+      impact.toeB = 0.18;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 8;
+      follow.handA = { x: 48, y: -24 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.34, holdEnd: 0.48 };
+    }
+
+    // 27: Crane — Swallow Crescent (sweeping outward-to-inward graceful crescent kick)
+    case 27: {
+      chamber.hip = { x: -4, y: -98 };
+      chamber.lean = -10;
+      chamber.spineBend = -8;
+      chamber.footA = { x: 42, y: -76 };
+      chamber.footB = { x: -12, y: -5 };
+      chamber.handA = { x: 24, y: -22 };
+      chamber.handB = { x: -22, y: -12 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -22;
+      mid.footA = { x: 76, y: -128 };
+      mid.toeA = -0.34;
+
+      impact.hip = { x: -2, y: -104 };
+      impact.lean = -30;
+      impact.spineBend = 14;
+      impact.footA = { x: 86, y: -148 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: -30, y: -6 };
+      impact.handB = { x: 32, y: -22 };
+      impact.toeA = -0.42;
+      impact.toeB = -0.08;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footA = { x: 52, y: -76 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.19, snapEnd: 0.38, holdEnd: 0.52 };
+    }
+
+    // 28: Tiger — Tiger Claw (low coiled stalking pounce jab)
+    case 28: {
+      chamber.hip = { x: -10, y: -70 };
+      chamber.lean = 10;
+      chamber.squash = 0.9;
+      chamber.spineBend = -10;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: 14, y: 4 };
+      chamber.handB = { x: 18, y: -20 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: 15, y: -69 };
+      impact.lean = 32;
+      impact.spineBend = 16;
+      impact.turn = 8;
+      impact.footA = { x: 44, y: -5 };
+      impact.footB = { x: -56, y: -5 };
+      impact.handA = { x: 74, y: -10 };
+      impact.handB = { x: 16, y: -20 };
+      impact.toeB = 0.24;
+      impact.straight = true;
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 22;
+      follow.handA = { x: 50, y: -10 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.35, holdEnd: 0.48 };
+    }
+
+    // 29: Tiger — Fang Hook (looping aggressive rear claw hook)
+    case 29: {
+      chamber.hip = { x: -8, y: -72 };
+      chamber.lean = -8;
+      chamber.spineBend = -12;
+      chamber.turn = -10;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -44, y: -5 };
+      chamber.handA = { x: 22, y: -21 };
+      chamber.handB = { x: 0, y: 12 };
+      chamber.armSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -72 };
+      mid.lean = 10;
+      mid.rear = true;
+      mid.turn = 4;
+      mid.handB = { x: 24, y: 12 };
+      mid.armSideB = 1;
+
+      impact.hip = { x: 11, y: -73 };
+      impact.lean = 26;
+      impact.spineBend = 16;
+      impact.turn = 15;
+      impact.rear = true;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 18, y: -22 };
+      impact.handB = { x: 46, y: -12 };
+      impact.toeB = 0.24;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 18;
+      follow.turn = 18;
+      follow.handB = { x: 28, y: -16 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.37, holdEnd: 0.5 };
+    }
+
+    // 30: Shadow — Mist Thrust (razor-fast low aerodynamic shinobi thrust with trailing blade arm)
+    case 30: {
+      chamber.hip = { x: -6, y: -78 };
+      chamber.lean = 6;
+      chamber.spineBend = -4;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -40, y: -5 };
+      chamber.handA = { x: 6, y: -12 };
+      chamber.handB = { x: -24, y: 14 };
+
+      impact.hip = { x: 14, y: -73 };
+      impact.lean = 30;
+      impact.spineBend = 14;
+      impact.turn = 8;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 76, y: -14 };
+      impact.handB = { x: -32, y: 16 };
+      impact.toeB = 0.22;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 18;
+      follow.handA = { x: 50, y: -14 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.15, snapEnd: 0.32, holdEnd: 0.46 };
+    }
+
+    // 31: Shadow — Eclipse Snap Kick (whipping shinobi snap kick with low-tucked rear blade arm)
+    case 31: {
+      chamber.hip = { x: -2, y: -95 };
+      chamber.lean = -8;
+      chamber.spineBend = -6;
+      chamber.footA = { x: 26, y: -88 };
+      chamber.footB = { x: -10, y: -5 };
+      chamber.handA = { x: 24, y: -16 };
+      chamber.handB = { x: -24, y: 14 };
+
+      impact.hip = { x: -2, y: -100 };
+      impact.lean = -28;
+      impact.spineBend = 12;
+      impact.footA = { x: 96, y: -124 };
+      impact.footB = { x: -10, y: -5 };
+      impact.handA = { x: 28, y: -14 };
+      impact.handB = { x: -28, y: 12 };
+      impact.toeA = -0.28;
+      impact.toeB = -0.05;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footA = { x: 46, y: -64 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.35, holdEnd: 0.5 };
+    }
+
+    // 32: Dash Belly Punch (Mountain Special opener — heavy rushing gut drive)
     case 32: {
-      const c = baseFrame(
-        { x: -10, y: -66 },
-        14,
-        { x: 32, y: -5 },
-        { x: -46, y: -5 },
-        { x: 4, y: -8 },
-        { x: -14, y: 8 }
-      );
-      c.squash = 0.9;
-      c.spineBend = -10;
-      const imp = baseFrame(
-        { x: 8, y: -68 },
-        24,
-        { x: 38, y: -5 },
-        { x: -54, y: -5 },
-        { x: 56, y: 6 },
-        { x: 10, y: -14 },
-        0,
-        0.24
-      );
-      imp.straight = true;
-      imp.turn = 8;
-      imp.spineBend = 14;
-      return [ready, c, imp];
+      chamber.hip = { x: -10, y: -66 };
+      chamber.lean = 16;
+      chamber.squash = 0.9;
+      chamber.spineBend = -8;
+      chamber.footA = { x: 32, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: -8, y: -4 };
+      chamber.handB = { x: -16, y: 8 };
+
+      impact.hip = { x: 10, y: -68 };
+      impact.lean = 26;
+      impact.spineBend = 14;
+      impact.turn = 10;
+      impact.footA = { x: 38, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 64, y: 6 };
+      impact.handB = { x: 8, y: -14 };
+      impact.toeB = 0.24;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.handA = { x: 42, y: 4 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.34, holdEnd: 0.58 };
     }
-    // 33: Crushing Rush Punch (heavy rushing rear-arm drive into the doubled-over opponent)
+
+    // 33: Crushing Rush Punch (heavy rushing rear-arm body crusher)
     case 33: {
-      const c = baseFrame(
-        { x: -8, y: -68 },
-        -6,
-        { x: 34, y: -5 },
-        { x: -46, y: -5 },
-        { x: 16, y: -12 },
-        { x: -22, y: 4 }
-      );
-      c.squash = 0.9;
-      c.spineBend = -14;
-      const imp = baseFrame(
-        { x: 8, y: -67 },
-        26,
-        { x: 38, y: -5 },
-        { x: -54, y: -5 },
-        { x: 12, y: -16 },
-        { x: 58, y: 4 },
-        0,
-        0.26
-      );
-      imp.rear = true;
-      imp.straight = true;
-      imp.turn = 14;
-      imp.spineBend = 16;
-      return [ready, c, imp];
+      chamber.hip = { x: -8, y: -68 };
+      chamber.lean = -4;
+      chamber.squash = 0.9;
+      chamber.spineBend = -12;
+      chamber.turn = -10;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -46, y: -5 };
+      chamber.handA = { x: 16, y: -12 };
+      chamber.handB = { x: -24, y: 4 };
+
+      impact.hip = { x: 10, y: -67 };
+      impact.lean = 26;
+      impact.spineBend = 16;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: 38, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 12, y: -16 };
+      impact.handB = { x: 66, y: 4 };
+      impact.toeB = 0.26;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.handB = { x: 44, y: 2 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.36, holdEnd: 0.6 };
     }
-    // 34: Rapid Punch L (high-speed alternating left body/rib punch while right chambers at ribs)
+
+    // 34: Rapid Punch L — compact wing-chun chain flow stopping cleanly at opponent torso
     case 34: {
-      const r = baseFrame(
-        { x: 1, y: -74 },
-        14,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 4, y: -4 },
-        { x: 20, y: 0 }
-      );
-      const c = baseFrame(
-        { x: 2, y: -74 },
-        14,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 8, y: -2 },
-        { x: 8, y: -4 }
-      );
+      const r = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 6, y: -2 }, { x: 38, y: 0 }, 0, 0.22);
+      const c = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 18, y: -2 }, { x: 18, y: -2 });
       c.spineBend = 8;
-      const imp = baseFrame(
-        { x: 2, y: -73 },
-        15,
-        { x: 38, y: -5 },
-        { x: -50, y: -5 },
-        { x: 42, y: 2 },
-        { x: 4, y: -6 },
-        0,
-        0.22
-      );
+      const imp = baseFrame({ x: 1, y: -75 }, 13, { x: 36, y: -5 }, { x: -50, y: -5 }, { x: 45, y: -2 }, { x: 6, y: -4 }, 0, 0.22);
       imp.straight = true;
-      imp.turn = 4;
+      imp.turn = 6;
       imp.spineBend = 10;
-      return [r, c, imp];
+      const nextR = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 38, y: 0 }, { x: 6, y: -2 }, 0, 0.22);
+      return { ready: r, chamber: c, impact: imp, followThrough: nextR, recover: nextR, coilEnd: 0.22, snapEnd: 0.56, holdEnd: 0.78 };
     }
-    // 35: Rapid Punch R (high-speed alternating right body/rib punch while left chambers at ribs)
+
+    // 35: Rapid Punch R — seamless mirror to #34 (compact close-range chain punch)
     case 35: {
-      const r = baseFrame(
-        { x: 1, y: -74 },
-        14,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 20, y: 0 },
-        { x: 4, y: -4 }
-      );
-      const c = baseFrame(
-        { x: 2, y: -74 },
-        14,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 8, y: -4 },
-        { x: 8, y: -2 }
-      );
+      const r = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 38, y: 0 }, { x: 6, y: -2 }, 0, 0.22);
+      const c = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 18, y: -2 }, { x: 18, y: -2 });
       c.spineBend = 8;
-      const imp = baseFrame(
-        { x: 2, y: -73 },
-        15,
-        { x: 38, y: -5 },
-        { x: -50, y: -5 },
-        { x: 4, y: -6 },
-        { x: 42, y: 2 },
-        0,
-        0.22
-      );
+      const imp = baseFrame({ x: 1, y: -75 }, 13, { x: 36, y: -5 }, { x: -50, y: -5 }, { x: 6, y: -4 }, { x: 45, y: -2 }, 0, 0.22);
       imp.rear = true;
       imp.straight = true;
-      imp.turn = 4;
+      imp.turn = 6;
       imp.spineBend = 10;
-      return [r, c, imp];
+      const nextL = baseFrame({ x: 0, y: -76 }, 11, { x: 34, y: -5 }, { x: -48, y: -5 }, { x: 6, y: -2 }, { x: 38, y: 0 }, 0, 0.22);
+      return { ready: r, chamber: c, impact: imp, followThrough: nextL, recover: nextL, coilEnd: 0.22, snapEnd: 0.56, holdEnd: 0.78 };
     }
-    // 36: Mountain Back Slam (grapple hoist + brutal downward slam onto opponent's back)
+
+    // 36: Mountain Back Slam — clinch grab -> skyward hoist -> crushing ground slam
     case 36: {
-      const r = baseFrame(
-        { x: 6, y: -70 },
-        24,
-        { x: 38, y: -5 },
-        { x: -46, y: -5 },
-        { x: 54, y: -4 },
-        { x: 48, y: 4 }
-      );
-      const c = baseFrame(
-        { x: -4, y: -88 },
-        -22,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 36, y: -52 },
-        { x: 26, y: -46 }
-      );
+      const r = baseFrame({ x: 6, y: -70 }, 24, { x: 38, y: -5 }, { x: -46, y: -5 }, { x: 54, y: -4 }, { x: 48, y: 4 });
+      const c = baseFrame({ x: -4, y: -88 }, -22, { x: 36, y: -5 }, { x: -48, y: -5 }, { x: 36, y: -52 }, { x: 26, y: -46 });
       c.spineBend = -14;
-      const imp = baseFrame(
-        { x: 14, y: -52 },
-        48,
-        { x: 46, y: -5 },
-        { x: -56, y: -5 },
-        { x: 66, y: 36 },
-        { x: 54, y: 40 },
-        0,
-        0.25
-      );
+      const mid = cloneFrame(c);
+      mid.hip = { x: 6, y: -72 };
+      mid.lean = 16;
+      mid.handA = { x: 66, y: -18 };
+      mid.handB = { x: 58, y: -14 };
+      const imp = baseFrame({ x: 14, y: -52 }, 48, { x: 46, y: -5 }, { x: -56, y: -5 }, { x: 66, y: 36 }, { x: 54, y: 40 }, 0, 0.25);
       imp.squash = 0.88;
       imp.spineBend = 24;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.hip = { x: 8, y: -68 };
+      follow.lean = 26;
+      return { ready: r, chamber: c, midSwing: mid, impact: imp, followThrough: follow, coilEnd: 0.22, snapEnd: 0.44, holdEnd: 0.66 };
     }
-    // 37: Crane - Low Kick (crisp alternating rear low shin kick)
+
+    // 37: Crane — Sweeping Shin Whip (crisp alternating rear low shin whip)
     case 37: {
-      const c = baseFrame(
-        { x: -2, y: -88 },
-        -6,
-        { x: 10, y: -5 },
-        { x: -20, y: -34 },
-        { x: 24, y: -18 },
-        { x: -16, y: -8 }
-      );
-      c.spineBend = -4;
-      const imp = baseFrame(
-        { x: 4, y: -86 },
-        -16,
-        { x: 12, y: -5 },
-        { x: 86, y: -36 },
-        { x: 26, y: -18 },
-        { x: -20, y: -4 },
-        0,
-        0.15
-      );
-      imp.rear = true;
-      imp.turn = 14;
-      imp.spineBend = 8;
-      return [ready, c, imp];
+      chamber.hip = { x: -2, y: -88 };
+      chamber.lean = -6;
+      chamber.spineBend = -4;
+      chamber.rear = true;
+      chamber.footA = { x: 10, y: -5 };
+      chamber.footB = { x: -16, y: -36 };
+      chamber.handA = { x: 24, y: -18 };
+      chamber.handB = { x: -16, y: -8 };
+
+      impact.hip = { x: 4, y: -86 };
+      impact.lean = -16;
+      impact.spineBend = 8;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: 12, y: -5 };
+      impact.footB = { x: 86, y: -34 };
+      impact.handA = { x: 26, y: -18 };
+      impact.handB = { x: -20, y: -4 };
+      impact.toeB = 0.14;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -8;
+      follow.footB = { x: 42, y: -22 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.52 };
     }
-    // 38: Crane - Knee-to-Face Kick (drives high knee first, then snaps foot straight to opponent's face)
+
+    // 38: Crane — Knee-to-Face Kick (clear 2-beat: knee drives up to chest, then foot snaps to face!)
     case 38: {
-      const c = baseFrame(
-        { x: 2, y: -96 },
-        6,
-        { x: 22, y: -64 },
-        { x: -10, y: -5 },
-        { x: 20, y: -18 },
-        { x: -16, y: -6 }
-      );
-      c.spineBend = 4;
-      const imp = baseFrame(
-        { x: -2, y: -103 },
-        -34,
-        { x: 96, y: -148 },
-        { x: -11, y: -5 },
-        { x: -22, y: 6 },
-        { x: 28, y: -22 },
-        -0.36,
-        -0.05
-      );
-      imp.spineBend = 14;
-      return [ready, c, imp];
+      chamber.hip = { x: 2, y: -96 };
+      chamber.lean = 6;
+      chamber.spineBend = 4;
+      chamber.footA = { x: 16, y: -54 }; // Tight folded knee chamber first
+      chamber.footB = { x: -10, y: -5 };
+      chamber.handA = { x: 20, y: -18 };
+      chamber.handB = { x: -16, y: -6 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -14;
+      mid.footA = { x: 54, y: -108 }; // Knee unfolds upward!
+
+      impact.hip = { x: -2, y: -103 };
+      impact.lean = -34;
+      impact.spineBend = 14;
+      impact.footA = { x: 96, y: -148 };
+      impact.footB = { x: -11, y: -5 };
+      impact.handA = { x: -22, y: 6 };
+      impact.handB = { x: 28, y: -22 };
+      impact.toeA = -0.36;
+      impact.toeB = -0.05;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -16;
+      follow.footA = { x: 48, y: -74 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.24, snapEnd: 0.44, holdEnd: 0.58 };
     }
-    // 39: Crane - Face Strike (fast high lead punch aimed straight at face while rear arm guards chin)
+
+    // 39: Crane — Jade Swan Flick (fast high chin flick with poised rear crane wing)
     case 39: {
-      const c = baseFrame(
-        { x: -4, y: -85 },
-        -4,
-        { x: 28, y: -5 },
-        { x: -34, y: -5 },
-        { x: 6, y: -22 },
-        { x: 18, y: -21 }
-      );
-      const imp = baseFrame(
-        { x: 8, y: -83 },
-        16,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 74, y: -28 },
-        { x: 18, y: -21 },
-        0,
-        0.18
-      );
-      imp.straight = true;
-      imp.turn = 6;
-      imp.spineBend = 10;
-      return [ready, c, imp];
+      chamber.hip = { x: -3, y: -90 };
+      chamber.lean = -2;
+      chamber.footA = { x: 28, y: -5 };
+      chamber.footB = { x: -32, y: -5 };
+      chamber.handA = { x: 12, y: -22 };
+      chamber.handB = { x: -24, y: -14 };
+      chamber.armSideA = 1;
+      chamber.armSideB = -1;
+
+      impact.hip = { x: 7, y: -88 };
+      impact.lean = 14;
+      impact.spineBend = 10;
+      impact.turn = 6;
+      impact.footA = { x: 36, y: -5 };
+      impact.footB = { x: -46, y: -5 };
+      impact.handA = { x: 74, y: -28 };
+      impact.handB = { x: -28, y: -16 };
+      impact.toeB = 0.18;
+      impact.straight = true;
+      impact.armSideA = 1;
+      impact.armSideB = -1;
+
+      const follow = cloneFrame(impact);
+      follow.handA = { x: 48, y: -24 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.15, snapEnd: 0.34, holdEnd: 0.52 };
     }
-    // 40: Crane - Belly Jab (fast rear cross while lead arm bends up to chin guard)
+
+    // 40: Crane — Lotus Gut Palm (stepping rear gut drive)
     case 40: {
-      const c = baseFrame(
-        { x: -6, y: -76 },
-        6,
-        { x: 30, y: -5 },
-        { x: -42, y: -5 },
-        { x: 22, y: -21 },
-        { x: -12, y: 2 }
-      );
-      const imp = baseFrame(
-        { x: 10, y: -74 },
-        26,
-        { x: 40, y: -5 },
-        { x: -52, y: -5 },
-        { x: 22, y: -21 },
-        { x: 75, y: 6 },
-        0,
-        0.22
-      );
-      imp.rear = true;
-      imp.straight = true;
-      imp.turn = 12;
-      imp.spineBend = 16;
-      return [ready, c, imp];
+      chamber.hip = { x: -5, y: -82 };
+      chamber.lean = 4;
+      chamber.turn = -6;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -40, y: -5 };
+      chamber.handA = { x: 22, y: -21 };
+      chamber.handB = { x: -12, y: 2 };
+
+      impact.hip = { x: 10, y: -76 };
+      impact.lean = 24;
+      impact.spineBend = 16;
+      impact.rear = true;
+      impact.turn = 12;
+      impact.footA = { x: 40, y: -5 };
+      impact.footB = { x: -52, y: -5 };
+      impact.handA = { x: 20, y: -21 };
+      impact.handB = { x: 75, y: 6 };
+      impact.toeB = 0.22;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.handB = { x: 46, y: 0 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.15, snapEnd: 0.34, holdEnd: 0.52 };
     }
-    // 41: Crane - Belly Palm (fast lead strike back into stomach while rear arm holds chin guard)
+
+    // 41: Crane — Silk Thread Palm (low threading lead palm)
     case 41: {
-      const c = baseFrame(
-        { x: -4, y: -74 },
-        8,
-        { x: 32, y: -5 },
-        { x: -44, y: -5 },
-        { x: 4, y: 4 },
-        { x: 18, y: -21 }
-      );
-      const imp = baseFrame(
-        { x: 12, y: -72 },
-        28,
-        { x: 40, y: -5 },
-        { x: -54, y: -5 },
-        { x: 75, y: 8 },
-        { x: 18, y: -21 },
-        0,
-        0.22
-      );
-      imp.straight = true;
-      imp.turn = 6;
-      imp.spineBend = 16;
-      return [ready, c, imp];
+      chamber.hip = { x: -4, y: -78 };
+      chamber.lean = 6;
+      chamber.footA = { x: 32, y: -5 };
+      chamber.footB = { x: -42, y: -5 };
+      chamber.handA = { x: 4, y: 4 };
+      chamber.handB = { x: 18, y: -21 };
+
+      impact.hip = { x: 12, y: -74 };
+      impact.lean = 26;
+      impact.spineBend = 16;
+      impact.turn = 6;
+      impact.footA = { x: 40, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 75, y: 8 };
+      impact.handB = { x: 18, y: -21 };
+      impact.toeB = 0.22;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.handA = { x: 48, y: 2 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.15, snapEnd: 0.34, holdEnd: 0.52 };
     }
-    // 42: Crane - Rising Uppercut (launches receiver skyward and back)
+
+    // 42: Crane — Swallow Sky Uppercut (graceful rear rising uppercut with scoop arc & tall follow-through)
     case 42: {
-      const c = baseFrame(
-        { x: -6, y: -58 },
-        26,
-        { x: 34, y: -5 },
-        { x: -44, y: -5 },
-        { x: 24, y: -14 },
-        { x: 14, y: 32 }
-      );
-      c.squash = 0.87;
-      c.spineBend = -14;
-      const imp = baseFrame(
-        { x: 10, y: -96 },
-        -10,
-        { x: 36, y: -5 },
-        { x: -34, y: -5 },
-        { x: -16, y: 2 },
-        { x: 64, y: -46 },
-        0,
-        0.22
-      );
-      imp.rear = true;
-      imp.turn = 14;
-      imp.squash = 1.07;
-      imp.spineBend = 18;
-      imp.headTilt = -0.2;
-      return [ready, c, imp];
+      chamber.hip = { x: -6, y: -62 };
+      chamber.lean = 24;
+      chamber.squash = 0.87;
+      chamber.spineBend = -12;
+      chamber.rear = true;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -44, y: -5 };
+      chamber.handA = { x: 24, y: -14 };
+      chamber.handB = { x: 10, y: 30 };
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 4, y: -78 };
+      mid.lean = 8;
+      mid.squash = 0.97;
+      mid.handB = { x: 46, y: 8 };
+
+      impact.hip = { x: 10, y: -96 };
+      impact.lean = -10;
+      impact.spineBend = 18;
+      impact.headTilt = -0.2;
+      impact.squash = 1.07;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: 36, y: -5 };
+      impact.footB = { x: -34, y: -5 };
+      impact.handA = { x: -16, y: 2 };
+      impact.handB = { x: 60, y: -48 };
+      impact.toeB = 0.22;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 4, y: -94 };
+      follow.lean = 0;
+      follow.squash = 1.01;
+      follow.handB = { x: 38, y: -30 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.37, holdEnd: 0.52 };
     }
-    // 43: Crane - High Split Axe Kick (180-degree overhead vertical split snapping down onto rival)
+
+    // 43: Crane — High Split Axe Kick (180° vertical overhead split chopping down onto rival)
     case 43: {
-      const c = baseFrame(
-        { x: -4, y: -102 },
-        -24,
-        { x: 24, y: -186 },
-        { x: -10, y: -5 },
-        { x: -34, y: -18 },
-        { x: 30, y: -22 },
-        -0.55,
-        -0.06
-      );
-      c.spineBend = -6;
-      const imp = baseFrame(
-        { x: 2, y: -98 },
-        8,
-        { x: 92, y: -84 },
-        { x: -14, y: -5 },
-        { x: -38, y: -14 },
-        { x: 32, y: -24 },
-        0.36,
-        -0.04
-      );
-      imp.spineBend = 14;
-      return [ready, c, imp];
+      chamber.hip = { x: -4, y: -102 };
+      chamber.lean = -24;
+      chamber.spineBend = -6;
+      chamber.footA = { x: 24, y: -184 };
+      chamber.footB = { x: -10, y: -5 };
+      chamber.handA = { x: -34, y: -18 };
+      chamber.handB = { x: 30, y: -22 };
+      chamber.toeA = -0.55;
+      chamber.toeB = -0.06;
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -8;
+      mid.footA = { x: 82, y: -136 };
+
+      impact.hip = { x: 2, y: -98 };
+      impact.lean = 10;
+      impact.spineBend = 14;
+      impact.footA = { x: 92, y: -80 };
+      impact.footB = { x: -14, y: -5 };
+      impact.handA = { x: -38, y: -14 };
+      impact.handB = { x: 32, y: -24 };
+      impact.toeA = 0.34;
+      impact.toeB = -0.04;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 4;
+      follow.footA = { x: 56, y: -42 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.24, snapEnd: 0.43, holdEnd: 0.58 };
     }
-    // 44: Crane - Sky Spring Kick (airborne chest springboard kick pushing upward into vault)
+
+    // 44: Crane — Sky Spring Kick (airborne chest springboard kick pushing off rival)
     case 44: {
       const r = baseFrame({ x: 0, y: -76 }, -10, { x: 28, y: -46 }, { x: -24, y: -26 });
       r.tuck = true;
-      const c = baseFrame(
-        { x: -4, y: -72 },
-        -18,
-        { x: 34, y: -82 },
-        { x: -22, y: -28 },
-        { x: -28, y: -18 },
-        { x: 28, y: -18 }
-      );
+      const c = baseFrame({ x: -4, y: -72 }, -18, { x: 34, y: -82 }, { x: -22, y: -28 }, { x: -28, y: -18 }, { x: 28, y: -18 });
       c.tuck = true;
-      const imp = baseFrame(
-        { x: 2, y: -70 },
-        -26,
-        { x: 92, y: -84 },
-        { x: -20, y: -24 },
-        { x: -42, y: -14 },
-        { x: 34, y: -24 },
-        -0.15,
-        0.44
-      );
+      const imp = baseFrame({ x: 2, y: -70 }, -26, { x: 92, y: -84 }, { x: -20, y: -24 }, { x: -42, y: -14 }, { x: 34, y: -24 }, -0.15, 0.44);
       imp.tuck = true;
       imp.spineBend = 14;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -16;
+      follow.footA = { x: 52, y: -62 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.16, snapEnd: 0.36, holdEnd: 0.56, followEnd: 0.9 };
     }
-    // 45: Crane - Reverse Swallow Kick (high mid-air rear-leg cross-over crescent after vaulting over rival)
+
+    // 45: Crane — Reverse Swallow Kick (high mid-air cross-over crescent)
     case 45: {
       const r = baseFrame({ x: 0, y: -70 }, -16, { x: -22, y: -24 }, { x: 26, y: -74 });
       r.rear = true;
       r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -68 },
-        -24,
-        { x: -20, y: -24 },
-        { x: 36, y: -108 },
-        { x: 28, y: -24 },
-        { x: -34, y: -12 }
-      );
+      const c = baseFrame({ x: -2, y: -68 }, -24, { x: -20, y: -24 }, { x: 36, y: -108 }, { x: 28, y: -24 }, { x: -34, y: -12 });
       c.rear = true;
       c.tuck = true;
-      const imp = baseFrame(
-        { x: 2, y: -66 },
-        -38,
-        { x: -22, y: -24 },
-        { x: 102, y: -124 },
-        { x: 32, y: -26 },
-        { x: -44, y: -6 },
-        0.44,
-        -0.32
-      );
+      const imp = baseFrame({ x: 2, y: -66 }, -38, { x: -22, y: -24 }, { x: 102, y: -124 }, { x: 32, y: -26 }, { x: -44, y: -6 }, 0.44, -0.32);
       imp.rear = true;
       imp.tuck = true;
       imp.turn = 16;
       imp.spineBend = 16;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -18;
+      follow.footB = { x: 54, y: -82 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.17, snapEnd: 0.38, holdEnd: 0.58, followEnd: 0.92 };
     }
-    // 46: Crane - Falling Crane Heel (diving aerial heel slam crashing rival into the floor)
+
+    // 46: Crane — Falling Crane Heel (diving aerial heel slam crashing rival into floor)
     case 46: {
       const r = baseFrame({ x: 0, y: -74 }, -8, { x: 24, y: -60 }, { x: -24, y: -38 });
       r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -72 },
-        -24,
-        { x: 34, y: -158 },
-        { x: -30, y: -40 },
-        { x: -40, y: -16 },
-        { x: 32, y: -22 }
-      );
+      const c = baseFrame({ x: -2, y: -72 }, -24, { x: 34, y: -158 }, { x: -30, y: -40 }, { x: -40, y: -16 }, { x: 32, y: -22 });
+      c.tuck = true;
       c.spineBend = -14;
-      const imp = baseFrame(
-        { x: 10, y: -66 },
-        44,
-        { x: 76, y: 8 },
-        { x: -34, y: -44 },
-        { x: -46, y: -18 },
-        { x: 26, y: -24 },
-        0.72,
-        0.32
-      );
+      const mid = cloneFrame(c);
+      mid.lean = 10;
+      mid.footA = { x: 86, y: -88 };
+      const imp = baseFrame({ x: 10, y: -66 }, 44, { x: 76, y: 8 }, { x: -34, y: -44 }, { x: -46, y: -18 }, { x: 26, y: -24 }, 0.72, 0.32);
       imp.tuck = true;
       imp.spineBend = 22;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = 20;
+      follow.footA = { x: 46, y: -16 };
+      return { ready: r, chamber: c, midSwing: mid, impact: imp, followThrough: follow, recover: ready, coilEnd: 0.19, snapEnd: 0.4, holdEnd: 0.64, followEnd: 0.86 };
     }
-    // 47: Dash Torso Punch (explosive rushing lunge punch with lifted athletic sprint stride)
+
+    // 47: Dash Torso Punch (flows smoothly OUT OF sprint/dash lean into explosive torso punch)
     case 47: {
-      const r = baseFrame(
-        { x: -4, y: -80 },
-        20,
-        { x: 26, y: -10 },
-        { x: -32, y: -20 },
-        { x: 20, y: -12 },
-        { x: -16, y: -6 },
-        0,
-        0.22
-      );
-      r.spineBend = 12;
-      const c = baseFrame(
-        { x: 2, y: -79 },
-        26,
-        { x: 30, y: -12 },
-        { x: -36, y: -22 },
-        { x: -18, y: 2 },
-        { x: 22, y: -16 },
-        0,
-        0.24
-      );
+      const r = baseFrame({ x: 2, y: -80 }, 30, { x: 28, y: -10 }, { x: -32, y: -20 }, { x: 22, y: -16 }, { x: -20, y: 8 }, 0, 0.24);
+      r.spineBend = 14;
+      const c = baseFrame({ x: 4, y: -78 }, 28, { x: 32, y: -10 }, { x: -38, y: -18 }, { x: 4, y: 4 }, { x: 22, y: -16 }, 0, 0.24);
       c.spineBend = 15;
-      const imp = baseFrame(
-        { x: 10, y: -77 },
-        28,
-        { x: 38, y: -5 },
-        { x: -40, y: -12 },
-        { x: 76, y: 6 },
-        { x: 18, y: -20 },
-        0,
-        0.26
-      );
+      c.armSideA = 1;
+      const imp = baseFrame({ x: 12, y: -76 }, 30, { x: 40, y: -5 }, { x: -46, y: -10 }, { x: 76, y: 4 }, { x: 16, y: -20 }, 0, 0.26);
       imp.straight = true;
       imp.spineBend = 18;
-      return [r, c, imp];
+      imp.armSideA = 1;
+      const follow = cloneFrame(imp);
+      follow.lean = 20;
+      follow.handA = { x: 50, y: -4 };
+      follow.straight = false;
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, coilEnd: 0.16, snapEnd: 0.36, holdEnd: 0.56 };
     }
-    // 48: Body Snap Kick L (first body kick)
+
+    // 48: Body Snap Kick L (1st hit of 4-kick spin combo — keeps posture lifted for seamless chain into #49)
     case 48: {
-      const r = baseFrame(
-        { x: -2, y: -96 },
-        -4,
-        { x: 26, y: -32 },
-        { x: -10, y: -5 },
-        { x: 26, y: -22 },
-        { x: -12, y: -20 }
-      );
-      const c = baseFrame(
-        { x: 0, y: -97 },
-        -12,
-        { x: 36, y: -68 },
-        { x: -10, y: -5 },
-        { x: 20, y: -24 },
-        { x: -14, y: -18 }
-      );
-      const imp = baseFrame(
-        { x: 0, y: -98 },
-        -16,
-        { x: 88, y: -82 },
-        { x: -10, y: -5 },
-        { x: -16, y: 2 },
-        { x: 24, y: -20 },
-        -0.18,
-        0
-      );
-      return [r, c, imp];
+      const r = baseFrame({ x: -2, y: -96 }, -4, { x: 26, y: -32 }, { x: -10, y: -5 }, { x: 26, y: -22 }, { x: -12, y: -20 });
+      const c = baseFrame({ x: 0, y: -97 }, -12, { x: 36, y: -68 }, { x: -10, y: -5 }, { x: 20, y: -24 }, { x: -14, y: -18 });
+      const imp = baseFrame({ x: 0, y: -98 }, -16, { x: 88, y: -82 }, { x: -10, y: -5 }, { x: -16, y: 2 }, { x: 24, y: -20 }, -0.18, 0);
+      const follow = cloneFrame(imp);
+      follow.lean = -8;
+      follow.footA = { x: 42, y: -54 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.56, followEnd: 0.9 };
     }
-    // 49: Body Snap Kick R (second body kick with rear leg)
+
+    // 49: Body Snap Kick R (2nd hit of 4-kick spin combo — rear leg whips straight into body)
     case 49: {
-      const r = baseFrame(
-        { x: -2, y: -96 },
-        -6,
-        { x: -10, y: -5 },
-        { x: 26, y: -34 },
-        { x: 20, y: -20 },
-        { x: -14, y: -18 }
-      );
+      const r = baseFrame({ x: -2, y: -96 }, -6, { x: -10, y: -5 }, { x: 26, y: -34 }, { x: 20, y: -20 }, { x: -14, y: -18 });
       r.rear = true;
-      const c = baseFrame(
-        { x: 0, y: -97 },
-        -14,
-        { x: -10, y: -5 },
-        { x: 36, y: -70 },
-        { x: 18, y: -22 },
-        { x: -16, y: -16 }
-      );
+      const c = baseFrame({ x: 0, y: -97 }, -14, { x: -10, y: -5 }, { x: 36, y: -70 }, { x: 18, y: -22 }, { x: -16, y: -16 });
       c.rear = true;
-      const imp = baseFrame(
-        { x: 0, y: -98 },
-        -18,
-        { x: -10, y: -5 },
-        { x: 90, y: -84 },
-        { x: 20, y: -22 },
-        { x: -20, y: 2 },
-        0,
-        -0.2
-      );
+      const imp = baseFrame({ x: 0, y: -98 }, -18, { x: -10, y: -5 }, { x: 90, y: -84 }, { x: 20, y: -22 }, { x: -20, y: 2 }, 0, -0.2);
       imp.rear = true;
       imp.turn = 14;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -10;
+      follow.footB = { x: 44, y: -56 };
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.56, followEnd: 0.9 };
     }
-    // 50: Alternate Crescent Kick (third hit, rising high-mid crescent kick)
+
+    // 50: Alternate Crescent Kick (3rd hit — rising high-mid crescent arc)
     case 50: {
-      const r = baseFrame(
-        { x: -2, y: -98 },
-        -10,
-        { x: 28, y: -42 },
-        { x: -11, y: -5 },
-        { x: 24, y: -20 },
-        { x: -14, y: -18 }
-      );
-      const c = baseFrame(
-        { x: 0, y: -100 },
-        -18,
-        { x: 40, y: -92 },
-        { x: -11, y: -5 },
-        { x: 22, y: -22 },
-        { x: -16, y: -16 }
-      );
-      const imp = baseFrame(
-        { x: 2, y: -101 },
-        -24,
-        { x: 94, y: -112 },
-        { x: -11, y: -5 },
-        { x: -20, y: 2 },
-        { x: 26, y: -22 },
-        -0.28,
-        0
-      );
+      const r = baseFrame({ x: -2, y: -98 }, -10, { x: 28, y: -42 }, { x: -11, y: -5 }, { x: 24, y: -20 }, { x: -14, y: -18 });
+      const c = baseFrame({ x: 0, y: -100 }, -18, { x: 42, y: -88 }, { x: -11, y: -5 }, { x: 22, y: -22 }, { x: -16, y: -16 });
+      const mid = cloneFrame(c);
+      mid.lean = -22;
+      mid.footA = { x: 76, y: -110 };
+      const imp = baseFrame({ x: 2, y: -101 }, -24, { x: 94, y: -112 }, { x: -11, y: -5 }, { x: -20, y: 2 }, { x: 26, y: -22 }, -0.28, 0);
       imp.spineBend = -6;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -14;
+      follow.footA = { x: 48, y: -64 };
+      return { ready: r, chamber: c, midSwing: mid, impact: imp, followThrough: follow, recover: follow, coilEnd: 0.18, snapEnd: 0.4, holdEnd: 0.56, followEnd: 0.9 };
     }
-    // 51: Spinning Face Kick (fourth hit, 360-spin rear heel kick to face that launches rival)
+
+    // 51: Spinning Face Kick (4th hit — smooth 360-spin rear heel launch)
     case 51: {
-      const r = baseFrame(
-        { x: -2, y: -98 },
-        -14,
-        { x: -12, y: -5 },
-        { x: 28, y: -50 },
-        { x: 18, y: -22 },
-        { x: -18, y: -16 }
-      );
+      const r = baseFrame({ x: -2, y: -98 }, -14, { x: -12, y: -5 }, { x: 28, y: -50 }, { x: 18, y: -22 }, { x: -18, y: -16 });
       r.rear = true;
-      const c = baseFrame(
-        { x: 0, y: -100 },
-        -24,
-        { x: -12, y: -5 },
-        { x: 36, y: -104 },
-        { x: 16, y: -22 },
-        { x: -20, y: -14 }
-      );
+      const c = baseFrame({ x: 0, y: -100 }, -20, { x: -12, y: -5 }, { x: 34, y: -102 }, { x: 16, y: -22 }, { x: -20, y: -14 });
       c.rear = true;
-      const imp = baseFrame(
-        { x: 4, y: -102 },
-        -34,
-        { x: -12, y: -5 },
-        { x: 100, y: -144 },
-        { x: 24, y: -22 },
-        { x: -24, y: 4 },
-        0,
-        -0.35
-      );
+      const imp = baseFrame({ x: 4, y: -102 }, -34, { x: -12, y: -5 }, { x: 100, y: -144 }, { x: 24, y: -22 }, { x: -24, y: 4 }, 0, -0.35);
       imp.rear = true;
       imp.turn = 16;
       imp.spineBend = -10;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = -16;
+      follow.footB = { x: 54, y: -68 };
+      return {
+        ready: r,
+        chamber: c,
+        impact: imp,
+        followThrough: follow,
+        coilEnd: 0.2,
+        snapEnd: 0.4,
+        holdEnd: 0.56,
+        spinMode: 'yawFull',
+        spinRange: [0.05, 0.34],
+      };
     }
-    // 52: Tiger Rend Slash (savage twin-claw diagonal rip across opponent's torso)
+
+    // 52: Tiger Rend Slash (savage twin-claw diagonal slash across opponent's torso)
     case 52: {
-      const r = baseFrame(
-        { x: -6, y: -72 },
-        14,
-        { x: 32, y: -5 },
-        { x: -42, y: -5 },
-        { x: -14, y: -22 },
-        { x: -18, y: -8 }
-      );
-      r.spineBend = 8;
-      const c = baseFrame(
-        { x: 2, y: -74 },
-        24,
-        { x: 38, y: -5 },
-        { x: -48, y: -5 },
-        { x: 24, y: -30 },
-        { x: 18, y: -12 }
-      );
-      c.spineBend = 14;
-      const imp = baseFrame(
-        { x: 12, y: -75 },
-        30,
-        { x: 42, y: -5 },
-        { x: -54, y: -5 },
-        { x: 78, y: 8 },
-        { x: 68, y: -18 },
-        0,
-        0.22
-      );
-      imp.straight = true;
-      imp.turn = 14;
-      imp.spineBend = 18;
-      return [r, c, imp];
+      chamber.hip = { x: -8, y: -72 };
+      chamber.lean = 12;
+      chamber.spineBend = -8;
+      chamber.footA = { x: 32, y: -5 };
+      chamber.footB = { x: -42, y: -5 };
+      chamber.handA = { x: 6, y: -24 };
+      chamber.handB = { x: 0, y: -10 };
+      chamber.armSideA = 1;
+      chamber.armSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -74 };
+      mid.lean = 24;
+      mid.handA = { x: 38, y: -28 };
+      mid.handB = { x: 30, y: -16 };
+      mid.armSideA = 1;
+      mid.armSideB = 1;
+
+      impact.hip = { x: 12, y: -75 };
+      impact.lean = 30;
+      impact.spineBend = 18;
+      impact.turn = 14;
+      impact.footA = { x: 42, y: -5 };
+      impact.footB = { x: -54, y: -5 };
+      impact.handA = { x: 78, y: 8 };
+      impact.handB = { x: 68, y: -18 };
+      impact.toeB = 0.22;
+      impact.straight = true;
+      impact.armSideA = 1;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 20;
+      follow.handA = { x: 54, y: 12 };
+      follow.handB = { x: 44, y: -14 };
+      follow.straight = false;
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.36, holdEnd: 0.52 };
     }
-    // 53: Crimson Whip Kick (ferocious mid-high snapping tiger kick)
+
+    // 53: Crimson Whip Kick (ferocious mid-high snapping tiger whip kick)
     case 53: {
-      const r = baseFrame(
-        { x: -2, y: -92 },
-        -6,
-        { x: 26, y: -36 },
-        { x: -12, y: -5 },
-        { x: 24, y: -20 },
-        { x: -16, y: -16 }
-      );
-      const c = baseFrame(
-        { x: 0, y: -95 },
-        -16,
-        { x: 38, y: -82 },
-        { x: -12, y: -5 },
-        { x: 20, y: -24 },
-        { x: -18, y: -14 }
-      );
-      const imp = baseFrame(
-        { x: 4, y: -97 },
-        -24,
-        { x: 96, y: -104 },
-        { x: -12, y: -5 },
-        { x: -18, y: 4 },
-        { x: 24, y: -22 },
-        -0.25,
-        0
-      );
-      imp.spineBend = -6;
-      return [r, c, imp];
+      chamber.hip = { x: -2, y: -92 };
+      chamber.lean = -6;
+      chamber.footA = { x: 36, y: -78 };
+      chamber.footB = { x: -12, y: -5 };
+      chamber.handA = { x: 24, y: -20 };
+      chamber.handB = { x: -16, y: -16 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = -16;
+      mid.footA = { x: 66, y: -96 };
+
+      impact.hip = { x: 4, y: -97 };
+      impact.lean = -24;
+      impact.spineBend = -6;
+      impact.footA = { x: 96, y: -104 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: -18, y: 4 };
+      impact.handB = { x: 24, y: -22 };
+      impact.toeA = -0.25;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -12;
+      follow.footA = { x: 48, y: -56 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.52 };
     }
+
     // 54: Tiger Pounce Fang (leaping overhead twin-fang downward crush)
     case 54: {
-      const r = baseFrame(
-        { x: -4, y: -70 },
-        -10,
-        { x: 26, y: -42 },
-        { x: -26, y: -32 },
-        { x: -16, y: -38 },
-        { x: -18, y: -32 }
-      );
+      const r = baseFrame({ x: -4, y: -70 }, -10, { x: 26, y: -42 }, { x: -26, y: -32 }, { x: -16, y: -38 }, { x: -18, y: -32 });
       r.tuck = true;
-      const c = baseFrame(
-        { x: 0, y: -68 },
-        -18,
-        { x: 28, y: -46 },
-        { x: -24, y: -36 },
-        { x: 18, y: -56 },
-        { x: 14, y: -50 }
-      );
+      const c = baseFrame({ x: 0, y: -68 }, -18, { x: 28, y: -46 }, { x: -24, y: -36 }, { x: 18, y: -56 }, { x: 14, y: -50 });
       c.tuck = true;
       c.spineBend = -12;
-      const imp = baseFrame(
-        { x: 10, y: -74 },
-        34,
-        { x: 30, y: -34 },
-        { x: -36, y: -36 },
-        { x: 74, y: 16 },
-        { x: 70, y: 6 },
-        0.2,
-        0.28
-      );
+      const mid = cloneFrame(c);
+      mid.lean = 12;
+      mid.handA = { x: 56, y: -24 };
+      mid.handB = { x: 50, y: -26 };
+      const imp = baseFrame({ x: 10, y: -74 }, 34, { x: 30, y: -34 }, { x: -36, y: -36 }, { x: 74, y: 16 }, { x: 70, y: 6 }, 0.2, 0.28);
       imp.tuck = true;
       imp.spineBend = 20;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = 22;
+      follow.handA = { x: 48, y: 10 };
+      follow.handB = { x: 44, y: 2 };
+      return { ready: r, chamber: c, midSwing: mid, impact: imp, followThrough: follow, recover: ready, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.62 };
     }
-    // 55: Crimson Roar Blast (explosive twin-palm chest blast launching opponent away)
+
+    // 55: Crimson Roar Blast (coiled chi draw -> explosive twin-palm chest cannon)
     case 55: {
-      const r = baseFrame(
-        { x: -10, y: -70 },
-        10,
-        { x: 32, y: -5 },
-        { x: -40, y: -5 },
-        { x: -14, y: -4 },
-        { x: -16, y: -2 }
-      );
+      const r = baseFrame({ x: -10, y: -70 }, 10, { x: 32, y: -5 }, { x: -40, y: -5 }, { x: -14, y: -4 }, { x: -16, y: -2 });
       r.squash = 0.88;
-      const c = baseFrame(
-        { x: -4, y: -72 },
-        20,
-        { x: 36, y: -5 },
-        { x: -48, y: -5 },
-        { x: 16, y: -8 },
-        { x: 12, y: -4 }
-      );
-      const imp = baseFrame(
-        { x: 14, y: -76 },
-        32,
-        { x: 44, y: -5 },
-        { x: -58, y: -5 },
-        { x: 86, y: -4 },
-        { x: 84, y: -14 },
-        0,
-        0.26
-      );
+      const c = baseFrame({ x: -6, y: -72 }, -8, { x: 34, y: -5 }, { x: -46, y: -5 }, { x: -18, y: 6 }, { x: -20, y: 10 });
+      c.spineBend = -14;
+      const imp = baseFrame({ x: 14, y: -76 }, 32, { x: 44, y: -5 }, { x: -58, y: -5 }, { x: 86, y: -4 }, { x: 84, y: -14 }, 0, 0.26);
       imp.straight = true;
       imp.squash = 1.06;
       imp.spineBend = 20;
-      return [r, c, imp];
+      const follow = cloneFrame(imp);
+      follow.lean = 20;
+      follow.handA = { x: 58, y: -6 };
+      follow.handB = { x: 56, y: -14 };
+      follow.straight = false;
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, coilEnd: 0.2, snapEnd: 0.38, holdEnd: 0.62 };
     }
-    // 56: Shadow Gale Kick (lightning-fast upward shinobi whip kick)
+
+    // 56: Shadow Gale Kick (lightning-fast upward rear shinobi whip kick)
     case 56: {
-      const r = baseFrame(
-        { x: -2, y: -92 },
-        -6,
-        { x: -10, y: -5 },
-        { x: 26, y: -34 },
-        { x: 22, y: -20 },
-        { x: -16, y: -18 }
-      );
-      r.rear = true;
-      const c = baseFrame(
-        { x: 0, y: -94 },
-        -18,
-        { x: -10, y: -5 },
-        { x: 36, y: -86 },
-        { x: 18, y: -22 },
-        { x: -18, y: -14 }
-      );
-      c.rear = true;
-      const imp = baseFrame(
-        { x: 4, y: -96 },
-        -28,
-        { x: -10, y: -5 },
-        { x: 94, y: -124 },
-        { x: 24, y: -22 },
-        { x: -22, y: 4 },
-        0,
-        -0.32
-      );
-      imp.rear = true;
-      imp.turn = 14;
-      imp.spineBend = -8;
-      return [r, c, imp];
+      chamber.hip = { x: -2, y: -92 };
+      chamber.lean = -8;
+      chamber.rear = true;
+      chamber.footA = { x: -10, y: -5 };
+      chamber.footB = { x: 28, y: -74 };
+      chamber.handA = { x: 22, y: -20 };
+      chamber.handB = { x: -22, y: 10 };
+
+      impact.hip = { x: 4, y: -96 };
+      impact.lean = -28;
+      impact.spineBend = -8;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: -10, y: -5 };
+      impact.footB = { x: 94, y: -124 };
+      impact.handA = { x: 24, y: -22 };
+      impact.handB = { x: -26, y: 8 };
+      impact.toeB = -0.32;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footB = { x: 44, y: -62 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.36, holdEnd: 0.52 };
     }
-    // 57: Mist Flash Slash (low aerodynamic shinobi dash-slice passing across rival)
+
+    // 57: Mist Flash Slash (low aerodynamic shinobi dash-slice)
     case 57: {
-      const r = baseFrame(
-        { x: -10, y: -64 },
-        32,
-        { x: 34, y: -5 },
-        { x: -44, y: -5 },
-        { x: -24, y: 6 },
-        { x: 18, y: -10 }
-      );
-      r.squash = 0.86;
-      const c = baseFrame(
-        { x: 0, y: -62 },
-        38,
-        { x: 38, y: -5 },
-        { x: -52, y: -5 },
-        { x: -12, y: 10 },
-        { x: 24, y: -14 }
-      );
-      const imp = baseFrame(
-        { x: 16, y: -64 },
-        42,
-        { x: 44, y: -5 },
-        { x: -62, y: -5 },
-        { x: 84, y: 4 },
-        { x: -34, y: 8 },
-        0,
-        0.26
-      );
-      imp.straight = true;
-      imp.turn = 16;
-      imp.spineBend = 18;
-      return [r, c, imp];
+      chamber.hip = { x: -10, y: -64 };
+      chamber.lean = 32;
+      chamber.squash = 0.86;
+      chamber.footA = { x: 34, y: -5 };
+      chamber.footB = { x: -44, y: -5 };
+      chamber.handA = { x: 6, y: 8 };
+      chamber.handB = { x: 18, y: -12 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: 16, y: -64 };
+      impact.lean = 42;
+      impact.spineBend = 18;
+      impact.turn = 16;
+      impact.footA = { x: 44, y: -5 };
+      impact.footB = { x: -62, y: -5 };
+      impact.handA = { x: 84, y: 4 };
+      impact.handB = { x: -34, y: 8 };
+      impact.toeB = 0.26;
+      impact.straight = true;
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 26;
+      follow.handA = { x: 52, y: -6 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.37, holdEnd: 0.58 };
     }
+
     // 58: Phantom Heel Drop (spinning aerial shinobi heel smash crashing rival down)
     case 58: {
-      const r = baseFrame(
-        { x: 0, y: -76 },
-        -12,
-        { x: 24, y: -58 },
-        { x: -24, y: -36 },
-        { x: -22, y: -20 },
-        { x: 22, y: -20 }
-      );
+      const r = baseFrame({ x: 0, y: -76 }, -12, { x: 24, y: -58 }, { x: -24, y: -36 }, { x: -22, y: -20 }, { x: 22, y: -20 });
       r.tuck = true;
-      const c = baseFrame(
-        { x: -2, y: -72 },
-        -26,
-        { x: 32, y: -148 },
-        { x: -28, y: -38 },
-        { x: -36, y: -16 },
-        { x: 28, y: -22 }
-      );
+      const c = baseFrame({ x: -2, y: -72 }, -26, { x: 32, y: -148 }, { x: -28, y: -38 }, { x: -36, y: -16 }, { x: 28, y: -22 });
+      c.tuck = true;
       c.spineBend = -12;
-      const imp = baseFrame(
-        { x: 8, y: -68 },
-        40,
-        { x: 78, y: 10 },
-        { x: -32, y: -42 },
-        { x: -42, y: -18 },
-        { x: 26, y: -24 },
-        0.68,
-        0.28
-      );
+      const mid = cloneFrame(c);
+      mid.lean = 10;
+      mid.footA = { x: 88, y: -82 };
+      const imp = baseFrame({ x: 8, y: -68 }, 40, { x: 78, y: 10 }, { x: -32, y: -42 }, { x: -42, y: -18 }, { x: 26, y: -24 }, 0.68, 0.28);
       imp.tuck = true;
       imp.spineBend = 22;
-      return [r, c, imp];
+      return {
+        ready: r,
+        chamber: c,
+        midSwing: mid,
+        impact: imp,
+        recover: ready,
+        coilEnd: 0.19,
+        snapEnd: 0.4,
+        holdEnd: 0.66,
+        spinMode: 'yawFull',
+        spinRange: [0.04, 0.3],
+      };
     }
+
+    // 60: Crane Jab (C01) — snappy lead straight with poised rear Crane wing
+    case 60: {
+      chamber.hip = { x: -3, y: -92 };
+      chamber.lean = -2;
+      chamber.footA = { x: 28, y: -5 };
+      chamber.footB = { x: -32, y: -5 };
+      chamber.handA = { x: 14, y: -22 };
+      chamber.handB = { x: -24, y: -15 };
+      chamber.armSideA = 1;
+      chamber.armSideB = -1;
+
+      impact.hip = { x: 7, y: -90 };
+      impact.lean = 14;
+      impact.spineBend = 9;
+      impact.turn = 7;
+      impact.footA = { x: 35, y: -5 };
+      impact.footB = { x: -45, y: -5 };
+      impact.handA = { x: 75, y: -22 };
+      impact.handB = { x: -26, y: -16 };
+      impact.toeB = 0.18;
+      impact.straight = true;
+      impact.armSideA = 1;
+      impact.armSideB = -1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 7;
+      follow.handA = { x: 46, y: -22 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.16, snapEnd: 0.34, holdEnd: 0.5 };
+    }
+
+    // 61: Twin Wing Strike (C02) — crisp alternating rear-hand straight punch
+    case 61: {
+      chamber.hip = { x: -4, y: -88 };
+      chamber.lean = 2;
+      chamber.turn = -6;
+      chamber.rear = true;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -38, y: -5 };
+      chamber.handA = { x: 24, y: -22 };
+      chamber.handB = { x: -8, y: -4 };
+      chamber.armSideB = 1;
+
+      impact.hip = { x: 10, y: -85 };
+      impact.lean = 20;
+      impact.spineBend = 14;
+      impact.turn = 12;
+      impact.rear = true;
+      impact.footA = { x: 38, y: -5 };
+      impact.footB = { x: -50, y: -5 };
+      impact.handA = { x: 16, y: -22 };
+      impact.handB = { x: 77, y: -18 };
+      impact.toeB = 0.22;
+      impact.straight = true;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 11;
+      follow.handB = { x: 48, y: -18 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.17, snapEnd: 0.35, holdEnd: 0.52 };
+    }
+
+    // 62: Feather Hook (C03) — fast arcing hook to the head
+    case 62: {
+      chamber.hip = { x: -6, y: -88 };
+      chamber.lean = -8;
+      chamber.spineBend = -10;
+      chamber.turn = -9;
+      chamber.rear = true;
+      chamber.footA = { x: 32, y: -5 };
+      chamber.footB = { x: -42, y: -5 };
+      chamber.handA = { x: 22, y: -21 };
+      chamber.handB = { x: 0, y: 12 };
+      chamber.armSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 2, y: -86 };
+      mid.lean = 10;
+      mid.turn = 4;
+      mid.handB = { x: 28, y: 8 };
+      mid.armSideB = 1;
+
+      impact.hip = { x: 9, y: -85 };
+      impact.lean = 20;
+      impact.spineBend = 14;
+      impact.turn = 15;
+      impact.rear = true;
+      impact.footA = { x: 38, y: -5 };
+      impact.footB = { x: -52, y: -5 };
+      impact.handA = { x: 18, y: -22 };
+      impact.handB = { x: 50, y: -18 };
+      impact.toeB = 0.24;
+      impact.armSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 13;
+      follow.handB = { x: 32, y: -22 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.52 };
+    }
+
+    // 63: Wing Elbow (C04) — advancing compact elbow spear
+    case 63: {
+      chamber.hip = { x: -4, y: -87 };
+      chamber.lean = -8;
+      chamber.turn = -8;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -40, y: -5 };
+      chamber.handA = { x: 12, y: -18 };
+      chamber.handB = { x: -16, y: -10 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: 12, y: -83 };
+      impact.lean = 24;
+      impact.spineBend = 16;
+      impact.turn = 14;
+      impact.footA = { x: 40, y: -5 };
+      impact.footB = { x: -52, y: -5 };
+      impact.handA = { x: 24, y: -26 };
+      impact.handB = { x: -18, y: -10 };
+      impact.toeB = 0.22;
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 14;
+      follow.handA = { x: 20, y: -22 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.54 };
+    }
+
+    // 64: Feather Body Tap (C06) — crouched low body punch
+    case 64: {
+      const lowReady = baseFrame({ x: 0, y: -62 }, 16, { x: 34, y: -5 }, { x: -38, y: -5 }, { x: 28, y: -6 }, { x: -16, y: -4 });
+      lowReady.squash = 0.9;
+      const c = cloneFrame(lowReady);
+      c.hip = { x: -4, y: -58 };
+      c.handA = { x: -4, y: 8 };
+      c.armSideA = 1;
+
+      const imp = cloneFrame(lowReady);
+      imp.hip = { x: 10, y: -57 };
+      imp.lean = 26;
+      imp.spineBend = 14;
+      imp.footA = { x: 40, y: -5 };
+      imp.footB = { x: -48, y: -5 };
+      imp.handA = { x: 74, y: 6 };
+      imp.handB = { x: -18, y: -6 };
+      imp.toeB = 0.2;
+      imp.straight = true;
+      imp.armSideA = 1;
+
+      const follow = cloneFrame(imp);
+      follow.lean = 16;
+      follow.handA = { x: 44, y: 2 };
+      follow.straight = false;
+      return { ready: lowReady, chamber: c, impact: imp, followThrough: follow, recover: lowReady, coilEnd: 0.17, snapEnd: 0.36, holdEnd: 0.52 };
+    }
+
+    // 65: Spinning Feather (C07) — 180-degree turning backfist
+    case 65: {
+      chamber.hip = { x: -6, y: -88 };
+      chamber.lean = -8;
+      chamber.turn = -14;
+      chamber.rear = true;
+      chamber.footA = { x: 30, y: -5 };
+      chamber.footB = { x: -38, y: -5 };
+      chamber.handA = { x: 22, y: -18 };
+      chamber.handB = { x: -24, y: -12 };
+
+      const mid = cloneFrame(chamber);
+      mid.lean = 6;
+      mid.turn = 0;
+      mid.handB = { x: 20, y: -20 };
+
+      impact.hip = { x: 8, y: -86 };
+      impact.lean = 18;
+      impact.spineBend = 12;
+      impact.turn = 16;
+      impact.rear = true;
+      impact.footA = { x: 38, y: -5 };
+      impact.footB = { x: -48, y: -5 };
+      impact.handA = { x: -20, y: -10 };
+      impact.handB = { x: 76, y: -24 };
+      impact.toeB = 0.2;
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.lean = 10;
+      follow.handB = { x: 44, y: -20 };
+      follow.straight = false;
+      return {
+        ready,
+        chamber,
+        midSwing: mid,
+        impact,
+        followThrough: follow,
+        coilEnd: 0.22,
+        snapEnd: 0.44,
+        holdEnd: 0.62,
+        spinMode: 'yawFull',
+        spinRange: [0.06, 0.38],
+      };
+    }
+
+    // 66: Flying Wing Punch (C08) — forward airborne jumping punch
+    case 66: {
+      const r = baseFrame({ x: 0, y: -74 }, 8, { x: 26, y: -40 }, { x: -28, y: -28 }, { x: 20, y: -18 }, { x: -22, y: -10 });
+      r.tuck = true;
+      const c = baseFrame({ x: -4, y: -70 }, 4, { x: 28, y: -44 }, { x: -28, y: -32 }, { x: -10, y: -8 }, { x: -26, y: -12 });
+      c.tuck = true;
+      c.spineBend = -8;
+      const imp = baseFrame({ x: 10, y: -72 }, 30, { x: 24, y: -36 }, { x: -34, y: -36 }, { x: 76, y: -18 }, { x: -34, y: -14 }, 0.2, 0.38);
+      imp.tuck = true;
+      imp.straight = true;
+      imp.spineBend = 16;
+      const follow = cloneFrame(imp);
+      follow.lean = 16;
+      follow.handA = { x: 44, y: -16 };
+      follow.straight = false;
+      return { ready: r, chamber: c, impact: imp, followThrough: follow, recover: r, coilEnd: 0.18, snapEnd: 0.38, holdEnd: 0.64 };
+    }
+
+    // 67: Crane Palm (C09) — retreating hop-back angled palm strike
+    case 67: {
+      chamber.hip = { x: -4, y: -86 };
+      chamber.lean = -10;
+      chamber.footA = { x: 28, y: -14 };
+      chamber.footB = { x: -34, y: -8 };
+      chamber.handA = { x: -8, y: 4 };
+      chamber.handB = { x: -22, y: -18 };
+
+      impact.hip = { x: -6, y: -88 };
+      impact.lean = -14;
+      impact.spineBend = 8;
+      impact.footA = { x: 30, y: -18 };
+      impact.footB = { x: -38, y: -10 };
+      impact.handA = { x: 74, y: -16 };
+      impact.handB = { x: -28, y: -18 };
+      impact.straight = true;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -6;
+      follow.handA = { x: 46, y: -18 };
+      follow.straight = false;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.56 };
+    }
+
+    // 68: Crane Front Kick (C10) — fast upright front torso kick
+    case 68: {
+      chamber.hip = { x: -3, y: -98 };
+      chamber.lean = -6;
+      chamber.footA = { x: 24, y: -78 };
+      chamber.footB = { x: -10, y: -5 };
+      chamber.handA = { x: 26, y: -22 };
+      chamber.handB = { x: -22, y: -14 };
+      chamber.armSideA = 1;
+
+      impact.hip = { x: 0, y: -102 };
+      impact.lean = -20;
+      impact.spineBend = 10;
+      impact.footA = { x: 96, y: -92 };
+      impact.footB = { x: -10, y: -5 };
+      impact.handA = { x: -10, y: 4 };
+      impact.handB = { x: -28, y: -16 };
+      impact.toeA = -0.14;
+      impact.armSideA = 1;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -10;
+      follow.footA = { x: 46, y: -60 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.36, holdEnd: 0.54 };
+    }
+
+    // 69: Twin Crane Kicks (C11/C26) — alternating rear torso whip kick
+    case 69: {
+      chamber.hip = { x: -3, y: -98 };
+      chamber.lean = -10;
+      chamber.rear = true;
+      chamber.footA = { x: -10, y: -5 };
+      chamber.footB = { x: 24, y: -84 };
+      chamber.handA = { x: 28, y: -22 };
+      chamber.handB = { x: -18, y: -10 };
+
+      impact.hip = { x: 0, y: -102 };
+      impact.lean = -26;
+      impact.spineBend = 12;
+      impact.rear = true;
+      impact.turn = 14;
+      impact.footA = { x: -10, y: -5 };
+      impact.footB = { x: 96, y: -100 };
+      impact.handA = { x: 30, y: -22 };
+      impact.handB = { x: -26, y: 4 };
+      impact.toeB = -0.22;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footB = { x: 48, y: -60 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.18, snapEnd: 0.37, holdEnd: 0.54 };
+    }
+
+    // 70: Rear Wing Kick (C16) — retreating backward-angled face kick
+    case 70: {
+      chamber.hip = { x: -4, y: -92 };
+      chamber.lean = -16;
+      chamber.footA = { x: 28, y: -80 };
+      chamber.footB = { x: -22, y: -16 };
+      chamber.handA = { x: 20, y: -22 };
+      chamber.handB = { x: -26, y: -12 };
+
+      impact.hip = { x: -6, y: -94 };
+      impact.lean = -32;
+      impact.spineBend = 12;
+      impact.footA = { x: 92, y: -130 };
+      impact.footB = { x: -24, y: -18 };
+      impact.handA = { x: -22, y: -2 };
+      impact.handB = { x: -30, y: -14 };
+      impact.toeA = -0.3;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -16;
+      follow.footA = { x: 46, y: -64 };
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.19, snapEnd: 0.38, holdEnd: 0.56 };
+    }
+
+    // 71: Crouching Crescent (C19) — drops low, whips rising crescent face kick
+    case 71: {
+      chamber.hip = { x: -4, y: -54 };
+      chamber.lean = 18;
+      chamber.squash = 0.88;
+      chamber.footA = { x: 22, y: -16 };
+      chamber.footB = { x: -24, y: -5 };
+      chamber.handA = { x: 22, y: -12 };
+      chamber.handB = { x: -20, y: 6 };
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 0, y: -88 };
+      mid.lean = -16;
+      mid.squash = 0.98;
+      mid.footA = { x: 64, y: -116 };
+
+      impact.hip = { x: 0, y: -102 };
+      impact.lean = -32;
+      impact.squash = 1.02;
+      impact.spineBend = 14;
+      impact.footA = { x: 94, y: -140 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: -26, y: -2 };
+      impact.handB = { x: 28, y: -22 };
+      impact.toeA = -0.38;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footA = { x: 48, y: -66 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.22, snapEnd: 0.44, holdEnd: 0.58 };
+    }
+
+    // 72: Wing Sweep (C18/C30) — graceful low Crane slide sweep
+    case 72: {
+      chamber.hip = { x: -6, y: -52 };
+      chamber.lean = 10;
+      chamber.squash = 0.9;
+      chamber.footA = { x: -14, y: -12 };
+      chamber.footB = { x: -14, y: -5 };
+      chamber.handA = { x: 26, y: -16 };
+      chamber.handB = { x: -22, y: 12 };
+      chamber.legSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: -2, y: -40 };
+      mid.lean = -12;
+      mid.footA = { x: 38, y: -6 };
+      mid.legSideB = 1;
+
+      impact.hip = { x: 2, y: -38 };
+      impact.lean = -24;
+      impact.spineBend = 8;
+      impact.headTilt = 0.16;
+      impact.footA = { x: 94, y: -5 };
+      impact.footB = { x: -22, y: -5 };
+      impact.handA = { x: 24, y: -18 };
+      impact.handB = { x: -24, y: 42 };
+      impact.toeA = -0.14;
+      impact.legSideA = -1;
+      impact.legSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 0, y: -58 };
+      follow.lean = -10;
+      follow.footA = { x: 50, y: -10 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.21, snapEnd: 0.41, holdEnd: 0.56 };
+    }
+
+    // 73: Wing Guard Counter (C42) — poised deflection stance snapping into palm counter
+    case 73: {
+      chamber.hip = { x: -6, y: -92 };
+      chamber.lean = -8;
+      chamber.footA = { x: 24, y: -5 };
+      chamber.footB = { x: -32, y: -5 };
+      chamber.handA = { x: 42, y: -26 };
+      chamber.handB = { x: 22, y: -4 };
+
+      impact.hip = { x: -6, y: -92 };
+      impact.lean = -8;
+      impact.footA = { x: 24, y: -5 };
+      impact.footB = { x: -32, y: -5 };
+      impact.handA = { x: 44, y: -28 };
+      impact.handB = { x: 24, y: -6 };
+
+      const follow = cloneFrame(impact);
+      follow.lean = 12;
+      follow.handA = { x: 74, y: -12 };
+      follow.straight = true;
+      return { ready, chamber, impact, followThrough: follow, coilEnd: 0.14, snapEnd: 0.3, holdEnd: 0.68, followEnd: 0.85 };
+    }
+
+    // 74: Featherstorm (C41) — low evasive dip sliding into sweeping kick
+    case 74: {
+      chamber.hip = { x: -4, y: -48 };
+      chamber.lean = 22;
+      chamber.squash = 0.86;
+      chamber.footA = { x: 14, y: -12 };
+      chamber.footB = { x: -24, y: -5 };
+      chamber.handA = { x: 24, y: -8 };
+      chamber.handB = { x: -26, y: 12 };
+      chamber.legSideB = 1;
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 4, y: -40 };
+      mid.lean = -10;
+      mid.footA = { x: 48, y: -6 };
+      mid.legSideB = 1;
+
+      impact.hip = { x: 8, y: -38 };
+      impact.lean = -24;
+      impact.footA = { x: 96, y: -5 };
+      impact.footB = { x: -24, y: -5 };
+      impact.handA = { x: 26, y: -16 };
+      impact.handB = { x: -24, y: 40 };
+      impact.toeA = -0.14;
+      impact.legSideA = -1;
+      impact.legSideB = 1;
+
+      const follow = cloneFrame(impact);
+      follow.hip = { x: 2, y: -60 };
+      follow.lean = -10;
+      follow.footA = { x: 48, y: -10 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.2, snapEnd: 0.42, holdEnd: 0.6 };
+    }
+
+    // 75: Returning Feather (C44) — rising counter-kick out of back-roll
+    case 75: {
+      chamber.hip = { x: -6, y: -54 };
+      chamber.lean = 16;
+      chamber.squash = 0.88;
+      chamber.footA = { x: 18, y: -26 };
+      chamber.footB = { x: -22, y: -5 };
+      chamber.handA = { x: 18, y: -8 };
+      chamber.handB = { x: -22, y: 4 };
+
+      const mid = cloneFrame(chamber);
+      mid.hip = { x: 0, y: -86 };
+      mid.lean = -16;
+      mid.footA = { x: 56, y: -102 };
+
+      impact.hip = { x: 2, y: -102 };
+      impact.lean = -30;
+      impact.spineBend = 14;
+      impact.footA = { x: 96, y: -134 };
+      impact.footB = { x: -12, y: -5 };
+      impact.handA = { x: -24, y: 2 };
+      impact.handB = { x: 28, y: -22 };
+      impact.toeA = -0.32;
+
+      const follow = cloneFrame(impact);
+      follow.lean = -14;
+      follow.footA = { x: 48, y: -64 };
+      return { ready, chamber, midSwing: mid, impact, followThrough: follow, coilEnd: 0.22, snapEnd: 0.44, holdEnd: 0.62 };
+    }
+
+    default:
+      break;
   }
-  return [ready, chamber, impact];
+
+  return { ready, chamber, impact };
 }
 
 export function createMotion(f: Fighter): MotionData {
@@ -1822,7 +2424,8 @@ export function isLocomotion(f: Fighter): boolean {
     f.attack < 0 &&
     f.reaction === '' &&
     f.dash <= 0 &&
-    f.evade === ''
+    f.evade === '' &&
+    !f.crouching
   );
 }
 
@@ -1879,20 +2482,41 @@ export function advanceMotion(
   }
 
   if (state !== m.state || m.face !== f.face) {
+    const prevWasMoving = m.state === 'forward' || m.state === 'backward' || m.state === 'retreat';
+    const nextIsMoving = state === 'forward' || state === 'backward' || state === 'retreat';
+    const prevFace = m.face;
     m.state = state;
     m.face = f.face;
-    m.cycle = 0;
     m.blend = 0;
-    const width = state === 'guard' ? 40 : state === 'retreat' ? 28 : state === 'stand' ? 14 : 18;
-    m.feet = [
-      { x: f.x + f.face * width, y: FLOOR_Y - 5 },
-      { x: f.x - f.face * width, y: FLOOR_Y - 5 },
-    ];
-    m.swing = [false, false];
+    if (!prevWasMoving && !nextIsMoving) {
+      // Smoothly settle stance width without abrupt teleport
+      const width = state === 'guard' ? 36 : state === 'stand' ? 16 : 22;
+      m.feet = [
+        lerpV(m.feet[0], { x: f.x + f.face * width, y: FLOOR_Y - 5 }, 0.45),
+        lerpV(m.feet[1], { x: f.x - f.face * width, y: FLOOR_Y - 5 }, 0.45),
+      ];
+      m.swing = [false, false];
+      m.cycle = 0;
+    } else if (prevFace !== f.face) {
+      // Preserve stride continuity when turning around
+      m.swing = [false, false];
+      clampMotionFeet(f);
+    } else if (!nextIsMoving) {
+      // Coming to a stop: let feet settle softly onto ground
+      m.feet[0].y = FLOOR_Y - 5;
+      m.feet[1].y = FLOOR_Y - 5;
+      m.swing = [false, false];
+    }
   }
 
   m.blend = Math.min(1, m.blend + dt * 8);
   if (!moving) {
+    const targetWidth = state === 'guard' ? 34 : state === 'stand' ? 16 : 22;
+    const settleRate = 1 - Math.exp(-dt * 12);
+    m.feet[0].x = lerp(m.feet[0].x, f.x + f.face * targetWidth, settleRate);
+    m.feet[1].x = lerp(m.feet[1].x, f.x - f.face * targetWidth, settleRate);
+    m.feet[0].y = FLOOR_Y - 5;
+    m.feet[1].y = FLOOR_Y - 5;
     m.angles = [0, 0];
     clampMotionFeet(f);
     return;
@@ -1942,7 +2566,6 @@ export function advanceMotion(
 function readyPose(f: Fighter, phase: number): Pose {
   const bob = Math.sin(phase * 2.5) * 1.1;
   const breathe = Math.sin(phase * 2.5 - 0.5) * 1.4;
-  // Style-distinct upright combat stance height, width, torso lean & signature guard arms
   const stanceHipY = f.style === 0 ? -91 : f.style === 1 ? -95 : f.style === 2 ? -89 : -93;
   const stanceWidth = f.style === 0 ? 34 : f.style === 1 ? 28 : f.style === 2 ? 34 : 30;
   const stanceLean = f.style === 0 ? 0.06 : f.style === 1 ? -0.05 : f.style === 2 ? 0.2 : -0.09;
@@ -1963,19 +2586,15 @@ function readyPose(f: Fighter, phase: number): Pose {
   let targetHandA: Vec2;
   let targetHandB: Vec2;
   if (f.style === 0) {
-    // Mountain: heavy braced iron guard at chest, rear fist chambered at ribs
     targetHandA = { x: chest.x + 42, y: chest.y - 4 + breathe };
     targetHandB = { x: chest.x + 12, y: chest.y + 18 - breathe };
   } else if (f.style === 1) {
-    // Crane: sweeping high crane-wing guard & poised rear wing hand
     targetHandA = { x: chest.x + 44, y: chest.y - 26 + breathe };
     targetHandB = { x: chest.x - 32, y: chest.y - 16 - breathe };
   } else if (f.style === 2) {
-    // Tiger: forward coiled twin tiger claws
     targetHandA = { x: chest.x + 54, y: chest.y + 10 + breathe };
     targetHandB = { x: chest.x + 20, y: chest.y - 10 - breathe };
   } else {
-    // Shadow: tight high shinobi cross-guard & rear blade hand tucked behind hip
     targetHandA = { x: chest.x + 36, y: chest.y - 14 + breathe };
     targetHandB = { x: chest.x - 28, y: chest.y + 16 - breathe };
   }
@@ -2104,7 +2723,6 @@ function locomotionPose(f: Fighter, phase: number): Pose {
 
   const armA = solveLimbIK(sa, handA, 38, f.face);
   const armB = solveLimbIK(sb, handB, 38, f.face);
-  // Both knees always bend forward (-f.face)!
   const legA = solveLimbIK(hip, m.feet[0], 53, -f.face);
   const legB = solveLimbIK(hip, m.feet[1], 53, -f.face);
 
@@ -2133,10 +2751,6 @@ function locomotionPose(f: Fighter, phase: number): Pose {
   };
 }
 
-/**
- * Expressive hit reaction (matches screenshots 3, 4 & 8:
- * chest kick -> C-curve arch back; gut/back kick -> forward hunch & knee buckle!).
- */
 function recoilPose(f: Fighter, phase: number): Pose {
   const g = readyPose(f, phase);
   const t = f.reactionT;
@@ -2188,10 +2802,6 @@ function recoilPose(f: Fighter, phase: number): Pose {
   return g;
 }
 
-/**
- * Downed Pose: Flattens the entire body horizontally onto the floor (one straight line + head),
- * matching the downed fighter in the reference screenshot!
- */
 function groundPose(f: Fighter, base: Pose): Pose {
   const t = f.reactionT;
   const flat: Record<string, Vec2> = {
@@ -2264,58 +2874,21 @@ function groundPose(f: Fighter, base: Pose): Pose {
   return down;
 }
 
-/**
- * Snappy 5-phase martial arts strike timing:
- * 0.00 - 0.16: Fast coil anticipation
- * 0.16 - 0.34: Explosive 2-3 frame snap (easeOutQuint)
- * 0.34 - 0.56: Crisp impact extension
- * 0.56 - 0.78: Follow-through recoil
- * 0.78 - 1.00: Elastic guard recovery
- */
+// 59: Arm-Whip Smackdown — 4-phase close-range grapple throw
 function smackdownPose(f: Fighter, duration: number): Pose {
   const t = clamp(f.attackT / Math.max(0.05, duration), 0, 1);
-  // Phase 1 (0..0.22): Low braced reach to seize opponent's stretched wrist
-  const grab = baseFrame(
-    { x: 4, y: -76 },
-    26,
-    { x: 38, y: -5 },
-    { x: -38, y: -5 },
-    { x: 66, y: -10 },
-    { x: 58, y: -18 },
-    0,
-    0.1
-  );
+  const grab = baseFrame({ x: 4, y: -76 }, 26, { x: 38, y: -5 }, { x: -38, y: -5 }, { x: 66, y: -10 }, { x: 58, y: -18 }, 0, 0.1);
   grab.spineBend = 14;
   grab.straight = true;
 
-  // Phase 2 (0.22..0.48): Pivot & haul victim high overhead
-  const lift = baseFrame(
-    { x: 0, y: -86 },
-    -12,
-    { x: 32, y: -5 },
-    { x: -36, y: -5 },
-    { x: 6, y: -68 },
-    { x: -4, y: -66 },
-    0,
-    0
-  );
+  const lift = baseFrame({ x: 0, y: -86 }, -12, { x: 32, y: -5 }, { x: -36, y: -5 }, { x: 6, y: -68 }, { x: -4, y: -66 });
   lift.spineBend = -10;
 
-  // Phase 3 (0.48..0.74): Explosive backward arch whipping victim 180 deg onto the floor behind
-  const slam = baseFrame(
-    { x: -8, y: -72 },
-    -38,
-    { x: 30, y: -5 },
-    { x: -44, y: -5 },
-    { x: -68, y: 12 },
-    { x: -60, y: 6 },
-    0,
-    0
-  );
+  const slam = baseFrame({ x: -8, y: -72 }, -38, { x: 30, y: -5 }, { x: -44, y: -5 }, { x: -68, y: 12 }, { x: -60, y: 6 });
   slam.spineBend = -18;
   slam.headTilt = -0.22;
 
-  const rest = baseFrame();
+  const rest = styleReadyFrame(f.style);
   let data: AttackFrameData;
   if (t < 0.22) {
     data = mixFrames(rest, grab, smoothstep(0, 0.16, t));
@@ -2332,74 +2905,84 @@ function smackdownPose(f: Fighter, duration: number): Pose {
   return solveAttackFrame(f, data, extension);
 }
 
+/**
+ * 5-stage martial arts attack spline:
+ * 0..coilEnd: smooth anticipation into chamber
+ * coilEnd..snapEnd: explosive easeOutQuint swing (via midSwing arc if defined!) into impact
+ * snapEnd..holdEnd: crisp impact peak
+ * holdEnd..followEnd: forward/settling follow-through (never rewinds through chamber!)
+ * followEnd..1.0: smooth recovery into style guard (or next chain stance)
+ */
 function attackPose(f: Fighter, duration: number): Pose {
   if (f.attack === 59) {
     return smackdownPose(f, duration);
   }
-  const keys = getAttackFrames(f.attack);
+  const spec = getAttackSpec(f.attack, f.style);
   const t = clamp(f.attackT / Math.max(0.05, duration), 0, 1);
 
-  const coilEnd = f.attack === 38 || f.attack === 43 ? 0.24 : 0.16;
-  const snapEnd = f.attack === 38 || f.attack === 43 ? 0.42 : 0.34;
+  const coilEnd = spec.coilEnd ?? 0.17;
+  const snapEnd = spec.snapEnd ?? 0.35;
+  const holdEnd = spec.holdEnd ?? 0.52;
+  const followEnd = spec.followEnd ?? 0.74;
+  const recover = spec.recover ?? spec.ready;
+  const followThrough = spec.followThrough ?? deriveFollowThrough(spec.impact, recover);
+
   let data: AttackFrameData;
   if (t < coilEnd) {
-    data = mixFrames(keys[0], keys[1], smoothstep(0, coilEnd, t));
+    data = mixFrames(spec.ready, spec.chamber, smoothstep(0, coilEnd, t));
   } else if (t < snapEnd) {
-    data = mixFrames(keys[1], keys[2], easeOutQuint((t - coilEnd) / (snapEnd - coilEnd)));
-  } else if (t < 0.58) {
-    data = cloneFrame(keys[2]);
-  } else if (t < 0.78) {
-    data = mixFrames(keys[2], keys[1], smoothstep(0.58, 0.78, t));
+    const u = easeOutCubic((t - coilEnd) / Math.max(1e-4, snapEnd - coilEnd));
+    if (spec.midSwing) {
+      if (u < 0.5) {
+        data = mixFrames(spec.chamber, spec.midSwing, u * 2);
+      } else {
+        data = mixFrames(spec.midSwing, spec.impact, (u - 0.5) * 2);
+      }
+    } else {
+      data = mixFrames(spec.chamber, spec.impact, u);
+    }
+  } else if (t < holdEnd) {
+    const u = (t - snapEnd) / Math.max(1e-4, holdEnd - snapEnd);
+    data = mixFrames(spec.impact, followThrough, u * 0.12);
+  } else if (t < followEnd) {
+    data = mixFrames(spec.impact, followThrough, smoothstep(holdEnd, followEnd, t));
   } else {
-    data = mixFrames(keys[1], keys[0], smoothstep(0.78, 1.0, t));
+    data = mixFrames(followThrough, recover, easeOutCubic((t - followEnd) / Math.max(1e-4, 1 - followEnd)));
   }
 
-  const extension = smoothstep(coilEnd, snapEnd, t) * (1 - smoothstep(0.58, 0.82, t));
-  data.rear = keys[2].rear;
-  data.straight = keys[2].straight;
-  data.knee = keys[2].knee;
-  data.tuck = keys[2].tuck;
-  data.sweep = keys[2].sweep;
-  data.backKick = keys[2].backKick;
+  const extension = smoothstep(coilEnd, snapEnd, t) * (1 - smoothstep(holdEnd, followEnd + 0.06, t));
+  data.rear = spec.impact.rear;
+  data.knee = spec.impact.knee;
+  data.tuck = spec.impact.tuck;
+  data.sweep = spec.impact.sweep;
+  data.backKick = spec.impact.backKick;
+  data.straight = spec.impact.straight && extension > 0.75;
 
   const result = solveAttackFrame(f, data, extension);
-  if (
-    (keys[2].straight || keys[2].knee || keys[2].tuck || keys[2].sweep) &&
-    extension < 0.999
-  ) {
-    const relaxed = cloneFrame(data);
-    relaxed.straight = false;
-    relaxed.knee = false;
-    relaxed.tuck = false;
-    relaxed.sweep = false;
-    const loose = solveAttackFrame(f, relaxed, extension);
-    for (const k of ['ea', 'eb', 'handA', 'handB', 'ka', 'footA', 'kb', 'footB'] as const) {
-      result[k] = lerpV(loose[k], result[k], extension);
+
+  // Smooth 3D yaw-spin projection (maintains readable silhouette width without 0px pancake collapse)
+  if (spec.spinMode === 'yawFull' && spec.spinRange) {
+    const [s0, s1] = spec.spinRange;
+    if (t >= s0 && t <= s1) {
+      const spinT = smoothstep(s0, s1, t);
+      const theta = Math.PI * 2 * spinT;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const widthScale = cosT >= 0 ? Math.max(0.24, cosT) : Math.min(-0.24, cosT);
+      const depthShift = sinT * 9 * f.face;
+
+      for (const k of ['hip', 'waist', 'chest', 'neck', 'head'] as const) {
+        result[k].x = f.x + (result[k].x - f.x) * widthScale;
+      }
+      for (const k of ['sa', 'ea', 'handA', 'ka', 'footA'] as const) {
+        result[k].x = f.x + (result[k].x - f.x) * widthScale + depthShift;
+      }
+      for (const k of ['sb', 'eb', 'handB', 'kb', 'footB'] as const) {
+        result[k].x = f.x + (result[k].x - f.x) * widthScale - depthShift;
+      }
     }
   }
 
-  if ((f.attack === 16 || f.attack === 51 || f.attack === 58) && t < 0.3) {
-    const spin = Math.cos(Math.PI * 2 * smoothstep(0, 0.3, t));
-    for (const k of [
-      'hip',
-      'waist',
-      'chest',
-      'neck',
-      'head',
-      'sa',
-      'sb',
-      'ea',
-      'eb',
-      'handA',
-      'handB',
-      'ka',
-      'kb',
-      'footA',
-      'footB',
-    ] as const) {
-      result[k].x = f.x + (result[k].x - f.x) * spin;
-    }
-  }
   return result;
 }
 
@@ -2407,7 +2990,7 @@ function dashPose(f: Fighter): Pose {
   const backward = f.dashDir * f.face < 0;
   const target = baseFrame(
     { x: backward ? -6 : 4, y: -82 },
-    backward ? -16 : 36,
+    backward ? -16 : 34,
     { x: backward ? 26 : 28, y: backward ? -8 : -10 },
     { x: backward ? -28 : -30, y: backward ? -14 : -22 },
     { x: 26, y: -16 },
@@ -2423,7 +3006,85 @@ function dashPose(f: Fighter): Pose {
   }
   const progress = clamp(1 - f.dash / Math.max(0.01, f.dashTotal), 0, 1);
   const weight = smoothstep(0, 0.18, progress) * (1 - smoothstep(0.75, 1, progress));
-  return solveAttackFrame(f, mixFrames(baseFrame(), target, weight), 0);
+  return solveAttackFrame(f, mixFrames(styleReadyFrame(f.style), target, weight), 0);
+}
+
+function crouchPose(f: Fighter, phase: number): Pose {
+  const breathe = Math.sin(phase * 3.0) * 1.2;
+  const crouch = baseFrame(
+    { x: 0, y: -56 + breathe * 0.5 },
+    16,
+    { x: 34, y: -5 },
+    { x: -36, y: -5 },
+    { x: 32, y: -10 + breathe },
+    { x: -20, y: -6 - breathe }
+  );
+  crouch.legSideA = -1;
+  crouch.legSideB = -1;
+  crouch.squash = 0.88;
+  crouch.spineBend = 10;
+  return solveAttackFrame(f, crouch, 0);
+}
+
+function evadePose(f: Fighter): Pose {
+  const dur = Math.max(0.1, f.evadeDuration || 0.34);
+  const progress = clamp(f.evadeT / dur, 0, 1);
+  if (f.evade === 'sidestep') {
+    const weave = Math.sin(progress * Math.PI);
+    const slip = baseFrame(
+      { x: -2, y: -82 + weave * 14 },
+      -8 * weave,
+      { x: 30, y: -5 },
+      { x: -32, y: -5 },
+      { x: 34, y: -22 },
+      { x: -26, y: -12 }
+    );
+    slip.turn = weave * 14;
+    slip.squash = 1 - weave * 0.08;
+    return solveAttackFrame(f, slip, 0);
+  }
+
+  // Forward or backward roll
+  const forward = f.evade === 'rollForward';
+  const tucked = baseFrame(
+    { x: 0, y: -42 },
+    forward ? 28 : -24,
+    { x: 18, y: -10 },
+    { x: -16, y: -12 },
+    { x: 20, y: 12 },
+    { x: -14, y: 12 }
+  );
+  tucked.squash = 0.82;
+  tucked.spineBend = 18;
+  const g = solveAttackFrame(f, tucked, 0);
+  const pivot = { ...g.hip };
+  const rot = (forward ? 1 : -1) * f.face * Math.PI * 2 * smoothstep(0, 1, progress);
+  for (const k of [
+    'hip',
+    'waist',
+    'chest',
+    'neck',
+    'head',
+    'sa',
+    'sb',
+    'ea',
+    'eb',
+    'handA',
+    'handB',
+    'ka',
+    'kb',
+    'footA',
+    'footB',
+  ] as const) {
+    const rel = { x: g[k].x - pivot.x, y: g[k].y - pivot.y };
+    const r = rotV(rel, rot);
+    g[k] = {
+      x: pivot.x + r.x,
+      y: Math.min(FLOOR_Y - 4, pivot.y + r.y),
+    };
+  }
+  g.headTilt += rot * f.face;
+  return g;
 }
 
 function landingPose(f: Fighter): Pose {
@@ -2440,7 +3101,7 @@ function landingPose(f: Fighter): Pose {
   crouch.legSideB = -1;
   crouch.squash = 0.86;
   crouch.spineBend = 16;
-  return solveAttackFrame(f, mixFrames(baseFrame(), crouch, smoothstep(0, 1, weight)), 0);
+  return solveAttackFrame(f, mixFrames(styleReadyFrame(f.style), crouch, smoothstep(0, 1, weight)), 0);
 }
 
 function airbornePose(f: Fighter): Pose {
@@ -2464,7 +3125,6 @@ function airbornePose(f: Fighter): Pose {
       f.vy < -120 && (f.knockdown || f.reaction === 'fall' || f.reaction === 'ko')
         ? smoothstep(-120, -440, f.vy)
         : 0;
-    // Stretched backward launch flight (slight curve at spine, legs hanging naturally — no legs flung in the air)
     const launchStretch = baseFrame(
       { x: -2, y: -86 },
       -34,
@@ -2479,7 +3139,6 @@ function airbornePose(f: Fighter): Pose {
     launchStretch.squash = 1.08;
     launchStretch.headTilt = -0.28;
 
-    // Gradual pitch back toward horizontal right before landing onto the back
     const backFall = baseFrame(
       { x: -2, y: -64 },
       -68,
@@ -2535,7 +3194,6 @@ function thrownPose(f: Fighter): Pose {
   const rot = -dir * arcT * (Math.PI * 0.5);
   const bow = Math.sin(arcT * Math.PI);
 
-  // Spine arches outward toward the landing side (-dir) through the overhead whip, then flattens completely at arcT = 1
   const hip: Vec2 = { x: f.x, y: FLOOR_Y - f.y + lerp(-78, -7, arcT) };
   const waist: Vec2 = { x: hip.x - dir * bow * 15, y: hip.y - lerp(26, 24, arcT) };
   const chest: Vec2 = { x: hip.x - dir * bow * 22, y: hip.y - lerp(52, 48, arcT) };
@@ -2545,7 +3203,6 @@ function thrownPose(f: Fighter): Pose {
     y: chest.y - lerp(24, 28, arcT),
   };
 
-  // Stretched arm held toward the thrower's grip during lift, settling beside body on ground impact
   const sa: Vec2 = { x: chest.x - dir * 4, y: chest.y + 2 * (1 - arcT) };
   const ea: Vec2 = {
     x: sa.x - dir * lerp(36, -24, arcT * arcT),
@@ -2556,7 +3213,6 @@ function thrownPose(f: Fighter): Pose {
     y: sa.y + lerp(8, -2, arcT),
   };
 
-  // Free arm whips outward then flattens onto floor behind head
   const sb: Vec2 = { x: chest.x + dir * 4, y: chest.y + 2 };
   const eb: Vec2 = {
     x: sb.x + dir * lerp(24, 4, arcT),
@@ -2567,7 +3223,6 @@ function thrownPose(f: Fighter): Pose {
     y: sb.y - lerp(36, 36, arcT),
   };
 
-  // Legs whip and curl slightly along the outward arch, then straighten onto the floor on landing
   const ka: Vec2 = {
     x: hip.x + dir * (bow * 6 - (1 - arcT) * 8),
     y: hip.y + 38,
@@ -2627,10 +3282,15 @@ function rawTargetPose(f: Fighter, phase: number): Pose {
     return recoilPose(f, phase);
   }
   if (f.attack >= 0 && f.stun <= 0) {
-    return attackPose(f, MOVES[f.attack].duration);
+    let dur = MOVES[f.attack].duration;
+    if (f.craneMoveId && f.specialStage < 0) {
+      const cm = CRANE_MOVE_MAP[f.craneMoveId];
+      if (cm) dur = (cm.startupMs + cm.activeMs + cm.recoveryMs) / 1000;
+    }
+    return attackPose(f, dur);
   }
   if ((f.reaction === 'fall' || f.reaction === 'ko') && f.y <= 0) {
-    return groundPose(f, solveAttackFrame(f, baseFrame(), 0));
+    return groundPose(f, solveAttackFrame(f, styleReadyFrame(f.style), 0));
   }
   if (f.y > 0) {
     return airbornePose(f);
@@ -2638,8 +3298,14 @@ function rawTargetPose(f: Fighter, phase: number): Pose {
   if (f.land > 0) {
     return landingPose(f);
   }
+  if (f.evade !== '' && f.evade !== 'backflip') {
+    return evadePose(f);
+  }
   if (f.dash > 0) {
     return dashPose(f);
+  }
+  if (f.crouching) {
+    return crouchPose(f, phase);
   }
   return locomotionPose(f, phase);
 }
@@ -2707,7 +3373,16 @@ function enforceLegLengths(g: Pose, f: Fighter): void {
     const cross =
       (g[kk].x - g.hip.x) * (footTarget.y - g.hip.y) -
       (g[kk].y - g.hip.y) * (footTarget.x - g.hip.x);
-    const bendSide = Math.abs(cross) > 40 ? (cross < 0 ? 1 : -1) : -f.face;
+    // Keep natural forward knee bend (-f.face) during non-attack transitions so knees never invert mid-lerp
+    const allowSweepSide = (f.attack === 8 || f.attack === 72 || f.attack === 74) && kk === 'kb';
+    const bendSide =
+      f.attack < 0 || !allowSweepSide
+        ? -f.face
+        : Math.abs(cross) > 4
+        ? cross < 0
+          ? 1
+          : -1
+        : -f.face;
     const [kFixed, fFixed] = solveLimbIK(g.hip, footTarget, legLen, bendSide);
     g[kk] = kFixed;
     g[fk] = {

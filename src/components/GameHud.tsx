@@ -82,7 +82,9 @@ export function GameHud({
               <span className="font-mono-num font-semibold">Points: {hud.playerPoints}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-num font-semibold">
-                Special: {Math.floor(hud.playerMeter)}%
+                {hud.playerMeter >= 99.9
+                  ? 'Ultimate Ready (Special)'
+                  : `Ultimate: ${Math.floor(hud.playerMeter)}%`}
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-mono-num font-semibold">
