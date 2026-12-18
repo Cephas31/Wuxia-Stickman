@@ -126,12 +126,28 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
               <p className="mt-1 text-xs text-[#e8dcc2]">{formatMoveChain(basics.kick)}</p>
             </div>
 
+            <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#f3cf80]">Dash Strike</span>
+                <span className="font-mono-num text-[#cbb994]">Shift / DASH</span>
+              </div>
+              <p className="mt-1 text-xs text-[#e8dcc2]">
+                {selectedStyle === 0
+                  ? 'Iron Dash Kick (Powerful lunging belly kick)'
+                  : selectedStyle === 1
+                  ? 'Dash Torso Punch (Explosive rushing torso punch)'
+                  : selectedStyle === 2
+                  ? 'Double Belly Smash (Double overhead punch to the belly)'
+                  : 'Shadow Flash Overshoot → Devastating Backstrike Punch'}
+              </p>
+            </div>
+
             <div className="rounded-sm border border-[#b69254]/30 bg-[#202422] px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-[#dbc68d]">
                   Special · {fighter.specialNames[0]}
                 </span>
-                <span className="font-mono-num text-[#dbc68d]">H / Q · 100% Meter</span>
+                <span className="font-mono-num text-[#dbc68d]">H / Q / SPECIAL · 100% Meter</span>
               </div>
               <p className="mt-1 text-xs text-[#e8dcc2]">{formatMoveChain(specials[0])}</p>
             </div>
@@ -141,7 +157,7 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
                 <span className="font-semibold text-[#75d5ff]">
                   Thunder Super · {fighter.specialNames[1]}
                 </span>
-                <span className="font-mono-num text-[#75d5ff]">1 / SUPER1 · 600 Pts</span>
+                <span className="font-mono-num text-[#75d5ff]">1 · 600 Pts</span>
               </div>
               <p className="mt-1 text-xs text-[#e8dcc2]">{formatMoveChain(specials[1])}</p>
             </div>
@@ -151,7 +167,7 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
                 <span className="font-semibold text-[#ef9681]">
                   Dragon Super · {fighter.specialNames[2]}
                 </span>
-                <span className="font-mono-num text-[#ef9681]">2 / SUPER2 · 1200 Pts</span>
+                <span className="font-mono-num text-[#ef9681]">2 · 1200 Pts</span>
               </div>
               <p className="mt-1 text-xs text-[#e8dcc2]">{formatMoveChain(specials[2])}</p>
             </div>
@@ -164,12 +180,8 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
-                <div className="font-semibold text-[#f3cf80]">Dash Torso Launch</div>
-                <div className="text-[#cbb994]">Shift / DASH (Double-tap: Burst)</div>
-              </div>
-              <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
-                <div className="font-semibold text-[#e59ac7]">4-Kick Spin Combo</div>
-                <div className="text-[#cbb994]">Down + Kick / U / V / COMBO K</div>
+                <div className="font-semibold text-[#d4a66a]">Metered Leg Sweep</div>
+                <div className="text-[#cbb994]">Down + Kick × 2 (Costs 20% Meter)</div>
               </div>
               <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
                 <div className="font-semibold text-[#f3cf80]">Airborne Leg Combo</div>
@@ -177,19 +189,11 @@ export function MoveListModal({ initialStyle, onClose }: MoveListModalProps) {
               </div>
               <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
                 <div className="font-semibold text-[#f3cf80]">Guard Counter Break-Out</div>
-                <div className="text-[#cbb994]">Attack while blocking (+5% Meter)</div>
-              </div>
-              <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
-                <div className="font-semibold text-[#d4a66a]">Metered Leg Sweep</div>
-                <div className="text-[#cbb994]">I / C / SWEEP (Costs 20% Meter)</div>
+                <div className="text-[#cbb994]">Attack while holding GUARD (+5% Meter)</div>
               </div>
               <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2">
                 <div className="font-semibold text-[#f3cf80]">Palm &amp; Sky-Rider</div>
                 <div className="text-[#cbb994]">Hold Punch (Palm) · Hold Kick (Sky-Rider)</div>
-              </div>
-              <div className="rounded-sm border border-[#b69254]/20 bg-[#1a1f22] px-3 py-2 sm:col-span-2">
-                <div className="font-semibold text-[#f0b36e]">Arm-Whip Smackdown (Heavy · 25% Meter)</div>
-                <div className="text-[#cbb994]">E / G / SMACK (Close range · Grab arm, fling 180° overhead &amp; slam flat)</div>
               </div>
             </div>
           </div>

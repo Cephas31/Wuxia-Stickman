@@ -40,13 +40,13 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     headbandColor: '#1b64c8',
     auraColor: '#3a88f2',
     heightScale: 1.13,
-    torsoScale: 1.38,
-    limbScale: 1.36,
+    torsoScale: 1.52,
+    limbScale: 1.46,
     power: 1.17,
     speed: 0.87,
     defense: 0.88,
     special: 1.12,
-    description: 'Towering powerhouse in flowing blue split robes with heavy muscular strikes and ground-cracking finishers.',
+    description: 'Towering powerhouse with heavy blue armored gauntlets and strapped shin plates, delivering crushing strikes and ground-cracking finishers.',
     specialNames: ['Iron Barrage', 'Boulder Cleave', 'Mountain Collapse'],
   },
   {
@@ -66,8 +66,8 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     speed: 1.14,
     defense: 1.0,
     special: 1.04,
-    description: 'Agile Wuxia heroine in a flowing split red & white cheongsam with acrobatic kicks and her Double-Air Switch.',
-    specialNames: ['Double-Air Switch', 'Sky-Rider Blitz', 'Nine-Heavens Tempest'],
+    description: 'Agile Wuxia heroine with red-and-white silk wraps, flowing ponytail, acrobatic kicks, and her Crimson Knee Gale special.',
+    specialNames: ['Crimson Knee Gale', 'Sky-Rider Blitz', 'Nine-Heavens Tempest'],
   },
   {
     id: 2,
@@ -79,14 +79,14 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     sashColor: '#d96b1f',
     headbandColor: '#d96b1f',
     auraColor: '#e87a24',
-    heightScale: 1.03,
-    torsoScale: 1.1,
-    limbScale: 1.1,
+    heightScale: 1.13,
+    torsoScale: 0.92,
+    limbScale: 0.94,
     power: 1.1,
     speed: 1.03,
     defense: 1.06,
     special: 1.06,
-    description: 'Relentless pressure combos and ferocious palm blasts in flowing split amber-orange garments.',
+    description: 'Lean, tall martial artist wearing banded amber bracers and calf wraps, unleashing ferocious combos and palm blasts.',
     specialNames: ['Crimson Flurry', 'Tiger Pounce', 'Raging Fang Rush'],
   },
   {
@@ -94,19 +94,19 @@ export const FIGHTER_STYLES: FighterStyle[] = [
     name: 'The Shadow',
     title: 'Mist Blade',
     gender: 'male',
-    color: '#1b9984',
-    rimColor: '#48c4af',
-    sashColor: '#1b9984',
-    headbandColor: '#1b9984',
-    auraColor: '#27b8a0',
-    heightScale: 0.9,
-    torsoScale: 0.86,
-    limbScale: 0.83,
+    color: '#171a20',
+    rimColor: '#566575',
+    sashColor: '#1d222a',
+    headbandColor: '#222832',
+    auraColor: '#3e4a59',
+    heightScale: 1.13,
+    torsoScale: 1.08,
+    limbScale: 1.06,
     power: 0.92,
     speed: 1.2,
     defense: 1.02,
     special: 0.95,
-    description: 'Lean, razor-fast shinobi in flowing split jade-teal robes with flash cross-ups and Eclipse Execution.',
+    description: 'Agile, razor-fast shinobi in sleek dark-slate forearm sleeves and shin greaves with flash cross-ups and Eclipse Execution.',
     specialNames: ['Mist Strike', 'Shadow Cross-Up', 'Eclipse Execution'],
   },
 ];
@@ -126,7 +126,7 @@ export const MOVES: MoveSpec[] = [
   { id: 11, name: 'Rising Knee Finisher', limb: 'foot', duration: 0.44, power: 27, cost: 0, reaction: 'launch', push: 610, isKnee: true, activeWindow: [0.24, 0.64], blockStun: 0.09 },
   { id: 12, name: 'High Crescent Kick', limb: 'foot', duration: 0.4, power: 16, cost: 13, reaction: 'twist', push: 310, activeWindow: [0.26, 0.62], blockStun: 0.09 },
   { id: 13, name: 'Wuxia Sky-Rider Kick', limb: 'foot', duration: 0.68, power: 24, cost: 22, reaction: 'launch', push: 470, activeWindow: [0.22, 0.76], blockStun: 0.11 },
-  { id: 14, name: 'Driving Elbow', limb: 'hand', duration: 0.27, power: 13, cost: 9, reaction: 'body', push: 195, isElbow: true, activeWindow: [0.24, 0.58], blockStun: 0.1 },
+  { id: 14, name: 'Driving Elbow', limb: 'hand', duration: 0.29, power: 16, cost: 5, reaction: 'stagger', push: 255, isElbow: true, activeWindow: [0.24, 0.58], blockStun: 0.11 },
   { id: 15, name: 'Twin Dragon Palms', limb: 'hand', duration: 0.38, power: 25, cost: 16, reaction: 'launch', push: 520, activeWindow: [0.26, 0.64], blockStun: 0.12 },
   { id: 16, name: 'Spinning Heel Finisher', limb: 'foot', duration: 0.48, power: 24, cost: 16, reaction: 'launch', push: 570, activeWindow: [0.28, 0.66], blockStun: 0.09 },
   { id: 17, name: 'Heavenly Axe Descent', limb: 'foot', duration: 0.6, power: 32, cost: 20, reaction: 'fall', push: 150, activeWindow: [0.3, 0.68], blockStun: 0.1 },
@@ -172,28 +172,42 @@ export const MOVES: MoveSpec[] = [
   { id: 57, name: 'Mist Flash Slash', limb: 'hand', duration: 0.23, power: 16, cost: 6, reaction: 'twist', push: 120, activeWindow: [0.2, 0.68], blockStun: 0.1 },
   { id: 58, name: 'Phantom Heel Drop', limb: 'foot', duration: 0.36, power: 36, cost: 0, reaction: 'fall', push: 240, activeWindow: [0.22, 0.74], blockStun: 0.09 },
   { id: 59, name: 'Arm-Whip Smackdown', limb: 'hand', duration: 0.72, power: 46, cost: 18, reaction: 'fall', push: 240, activeWindow: [0.22, 0.75], blockStun: 0.12 },
+  { id: 60, name: 'Rear Jab', limb: 'hand', duration: 0.21, power: 7, cost: 3, reaction: 'head', push: 115, rear: true, activeWindow: [0.22, 0.56], blockStun: 0.1 },
+  { id: 61, name: 'Lead Hook', limb: 'hand', duration: 0.25, power: 10, cost: 5, reaction: 'twist', push: 145, activeWindow: [0.24, 0.58], blockStun: 0.1 },
+  { id: 62, name: 'Body Hook', limb: 'hand', duration: 0.25, power: 10, cost: 5, reaction: 'body', push: 145, activeWindow: [0.24, 0.58], blockStun: 0.1 },
+  { id: 63, name: 'Crane Belly Snap', limb: 'foot', duration: 0.24, power: 10, cost: 0, reaction: 'body', push: 45, activeWindow: [0.2, 0.72], blockStun: 0.1 },
+  { id: 64, name: 'Crane Face Jab L', limb: 'hand', duration: 0.16, power: 7, cost: 0, reaction: 'head', push: 32, activeWindow: [0.18, 0.74], blockStun: 0.09 },
+  { id: 65, name: 'Crane Face Cross R', limb: 'hand', duration: 0.16, power: 7, cost: 0, reaction: 'head', push: 32, rear: true, activeWindow: [0.18, 0.74], blockStun: 0.09 },
+  { id: 66, name: 'Crane Face Whip L', limb: 'hand', duration: 0.17, power: 8, cost: 0, reaction: 'head', push: 36, activeWindow: [0.18, 0.74], blockStun: 0.09 },
+  { id: 67, name: 'Crane Gut Fold Kick', limb: 'foot', duration: 0.25, power: 13, cost: 0, reaction: 'body', push: 40, rear: true, activeWindow: [0.2, 0.72], blockStun: 0.1 },
+  { id: 68, name: 'Crane Clinch Knee', limb: 'foot', duration: 0.44, power: 24, cost: 0, reaction: 'launch', push: 260, isKnee: true, activeWindow: [0.34, 0.68], blockStun: 0.1 },
+  { id: 69, name: 'Crane Gale Down-Smack', limb: 'hand', duration: 0.64, power: 41, cost: 0, reaction: 'fall', push: 180, activeWindow: [0.42, 0.86], blockStun: 0.11 },
+  { id: 70, name: 'Power Belly Kick', limb: 'foot', duration: 0.42, power: 40, cost: 0, reaction: 'launch', push: 720, activeWindow: [0.22, 0.72], blockStun: 0.1 },
+  { id: 71, name: 'Iron Dash Kick', limb: 'foot', duration: 0.34, power: 19, cost: 0, reaction: 'launch', push: 520, activeWindow: [0.2, 0.74], blockStun: 0.11 },
+  { id: 72, name: 'Double Belly Smash', limb: 'hand', duration: 0.34, power: 18, cost: 0, reaction: 'body', push: 380, activeWindow: [0.22, 0.74], blockStun: 0.11 },
+  { id: 73, name: 'Shadow Backstrike', limb: 'hand', duration: 0.28, power: 22, cost: 0, reaction: 'launch', push: 490, activeWindow: [0.16, 0.72], blockStun: 0.11 },
 ];
 
-// Per-style alternating basic combo chains (strictly Lead A -> Rear B -> Lead A -> Rear B)
+// Per-style alternating basic combo chains (strictly Lead A -> Rear B -> Lead A -> Rear B -> Lead A Elbow)
 export const STYLE_BASIC_COMBOS: Record<number, { punch: number[]; kick: number[] }> = {
-  0: { punch: [24, 25, 14, 2], kick: [3, 4, 5, 19] },          // Mountain: Shoulder Barge (L) -> Iron Haymaker (R) -> Elbow (L) -> Hook (R)
-  1: { punch: [39, 40, 41, 42], kick: [27, 37, 43, 19, 38] },  // Crane: Jade Swan (L) -> Lotus Palm (R) -> Silk Palm (L) -> Uppercut (R)
-  2: { punch: [28, 29, 52, 2], kick: [3, 53, 5, 19] },         // Tiger: Tiger Claw (L) -> Fang Hook (R) -> Tiger Rend (L) -> Hook (R)
-  3: { punch: [30, 1, 57, 2], kick: [31, 56, 5, 19] },         // Shadow: Mist Thrust (L) -> Cross (R) -> Mist Flash (L) -> Hook (R)
+  0: { punch: [0, 60, 61, 1, 14], kick: [3, 4, 5, 19] },          // Mountain: Jab (L) -> Rear Jab (R) -> Lead Hook (L) -> Cross (R) -> Driving Elbow (L)
+  1: { punch: [26, 60, 61, 1, 14], kick: [27, 37, 43, 19, 38] },  // Crane: Crane Whip (L) -> Rear Jab (R) -> Lead Hook (L) -> Cross (R) -> Driving Elbow (L)
+  2: { punch: [28, 60, 62, 1, 14], kick: [3, 53, 5, 19] },        // Tiger: Tiger Claw (L) -> Rear Jab (R) -> Body Hook (L) -> Cross (R) -> Driving Elbow (L)
+  3: { punch: [30, 60, 61, 1, 14], kick: [31, 56, 5, 19] },       // Shadow: Mist Thrust (L) -> Rear Jab (R) -> Lead Hook (L) -> Cross (R) -> Driving Elbow (L)
 };
 
 // Per-style sequences: [Special, Super1, Super2]
 export const STYLE_SPECIAL_SEQUENCES: Record<number, [number[], number[], number[]]> = {
   0: [
-    // Mountain Special (Iron Barrage): Dash Belly Punch -> Rush Heavy Punch -> 12 Alternating Rapid Punches -> Brutal Back Slam
-    [32, 33, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 36],
+    // Mountain Special (Iron Barrage): Dash Belly Punch -> Rush Heavy Punch -> 12 Alternating Rapid Punches -> Power Belly Kick
+    [32, 33, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 34, 35, 70],
     [24, 14, 6, 36],         // Mountain Super1: Boulder Cleave
     [32, 18, 15, 36],        // Mountain Super2: Mountain Collapse
   ],
   1: [
-    [39, 11, 44, 45, 46],    // Crane Special: Double-Air Switch (flick -> knee launch -> bounce off rival -> cross-over reverse kick -> diving heel slam)
-    [11, 9, 13, 16],         // Crane Super1: Sky-Rider Blitz
-    [6, 9, 12, 4, 13],       // Crane Super2: Nine-Heavens Tempest
+    [63, 64, 65, 66, 67, 68, 69], // Crane Special: belly kick -> 3 alternating face punches -> gut fold kick -> clinch rising knee -> slow-mo behind smackdown
+    [11, 9, 13, 16],              // Crane Super1: Sky-Rider Blitz
+    [6, 9, 12, 4, 13],            // Crane Super2: Nine-Heavens Tempest
   ],
   2: [
     [28, 52, 34, 35, 34, 35, 54, 55], // Tiger Special: Crimson Flurry (claw -> rend slash -> rapid chest barrage -> pounce fang -> crimson roar blast)
@@ -209,12 +223,12 @@ export const STYLE_SPECIAL_SEQUENCES: Record<number, [number[], number[], number
 
 export const STYLE_SPECIAL_DAMAGE: Record<number, [number[], number[], number[]]> = {
   0: [
-    [12, 16, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 38],
+    [12, 16, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 40],
     [20, 24, 30, 56],
     [24, 30, 42, 76],
   ],
   1: [
-    [12, 20, 16, 22, 40],
+    [10, 7, 7, 8, 13, 24, 41],
     [24, 28, 34, 46],
     [24, 26, 30, 34, 62],
   ],
@@ -231,17 +245,11 @@ export const STYLE_SPECIAL_DAMAGE: Record<number, [number[], number[], number[]]
 };
 
 export const DEFAULT_CONTROLS: Record<string, Vec2> = {
-  Punch: { x: 1192, y: 622 },
-  Kick: { x: 1068, y: 636 },
-  Guard: { x: 960, y: 644 },
-  Smackdown: { x: 874, y: 644 },
-  Dash: { x: 984, y: 548 },
-  SpinKick: { x: 886, y: 548 },
-  Jump: { x: 1094, y: 512 },
-  Sweep: { x: 1204, y: 504 },
-  Special: { x: 992, y: 444 },
-  Super1: { x: 1096, y: 400 },
-  Super2: { x: 1202, y: 408 },
+  Punch: { x: 1184, y: 616 },
+  Kick: { x: 1054, y: 634 },
+  Guard: { x: 942, y: 642 },
+  Dash: { x: 1020, y: 522 },
+  Special: { x: 1154, y: 492 },
 };
 
 export const DEFAULT_JOYSTICK_CENTER: Vec2 = { x: 126, y: 578 };

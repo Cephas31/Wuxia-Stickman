@@ -151,6 +151,7 @@ export interface Fighter {
   dashTotal: number;
   dashDir: number;
   dashCd: number;
+  dashOvershoot: boolean;
   airDash: boolean;
   dodge: number;
   land: number;
