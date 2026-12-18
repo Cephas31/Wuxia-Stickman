@@ -6,6 +6,7 @@ import {
   Fighter,
   GhostTrail,
   GroundCrack,
+  HitSpark,
   ImpactRing,
   Particle,
   Pose,
@@ -329,6 +330,83 @@ export function drawSlashLines(ctx: CanvasRenderingContext2D, slashLines: SlashL
   }
 }
 
+export function drawHitSparks(ctx: CanvasRenderingContext2D, sparks: HitSpark[]): void {
+  for (const sp of sparks) {
+    const t = 1 - clamp(sp.life / sp.maxLife, 0, 1);
+    const fade = clamp(sp.life / sp.maxLife, 0, 1);
+    const isHeavy = sp.kind === 'heavy' || sp.kind === 'guardBreak' || sp.kind === 'parry';
+    const scale =
+      sp.kind === 'guardBreak'
+        ? 1.4
+        : sp.kind === 'parry'
+        ? 1.32
+        : sp.kind === 'heavy'
+        ? 1.18
+        : sp.kind === 'block'
+        ? 0.88
+        : 0.82;
+
+    ctx.save();
+    ctx.translate(sp.x, sp.y);
+    ctx.rotate(sp.angle);
+
+    // 1. Bright core flash during initial 2-3 contact frames
+    if (t < 0.45) {
+      const coreFade = 1 - t / 0.45;
+      const coreR = (isHeavy ? 18 : 11) * scale * (0.7 + t * 0.8);
+      const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, coreR);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, `${sp.color}dd`);
+      grad.addColorStop(1, `${sp.color}00`);
+      ctx.globalAlpha = coreFade * 0.95;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Crisp tapered starburst rays (arcade SF3 / Last Blade style)
+    const rayCount = sp.kind === 'parry' ? 4 : isHeavy ? 8 : 6;
+    const baseLen = (16 + t * (isHeavy ? 44 : 26)) * scale;
+    ctx.globalAlpha = fade * 0.92;
+    ctx.fillStyle = sp.color;
+    for (let i = 0; i < rayCount; i++) {
+      const a = (i * Math.PI * 2) / rayCount + (i % 2 === 0 ? 0.14 : -0.08);
+      const len = baseLen * (i % 2 === 0 ? 1.0 : 0.62);
+      const start = (4 + t * 14) * scale;
+      const width = (isHeavy ? 3.4 : 2.3) * fade;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      const nx = -sin * width;
+      const ny = cos * width;
+      ctx.beginPath();
+      ctx.moveTo(cos * start, sin * start);
+      ctx.lineTo(cos * (start + len * 0.35) + nx, sin * (start + len * 0.35) + ny);
+      ctx.lineTo(cos * (start + len), sin * (start + len));
+      ctx.lineTo(cos * (start + len * 0.35) - nx, sin * (start + len * 0.35) - ny);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 3. White inner core diamond on heavy hits, parries, and guard breaks
+    if (isHeavy) {
+      const dSize = (sp.kind === 'parry' ? 16 : 12) * scale * (0.4 + t * 0.9);
+      ctx.globalAlpha = fade * 0.95;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.2, 2.4 * fade);
+      ctx.beginPath();
+      ctx.moveTo(0, -dSize);
+      ctx.lineTo(dSize * 0.58, 0);
+      ctx.lineTo(0, dSize);
+      ctx.lineTo(-dSize * 0.58, 0);
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+}
+
 export function drawVfx(
   ctx: CanvasRenderingContext2D,
   effects: Particle[],
@@ -336,7 +414,8 @@ export function drawVfx(
   waves: PowerWave[],
   blood: BloodParticle[],
   trails: GhostTrail[],
-  slashLines: SlashLine[] = []
+  slashLines: SlashLine[] = [],
+  hitSparks: HitSpark[] = []
 ): void {
   for (const trail of trails) {
     const alpha = clamp((trail.life / trail.maxLife) * 0.26, 0, 0.26);
@@ -444,6 +523,7 @@ export function drawVfx(
   }
 
   drawSlashLines(ctx, slashLines);
+  drawHitSparks(ctx, hitSparks);
 }
 
 export function drawFighterOverlays(
@@ -454,8 +534,7 @@ export function drawFighterOverlays(
   specialFinal: boolean
 ): void {
   if (f.specialStage >= 0) {
-    const hues = ['#d7af54', '#37b7f4', '#d45547'];
-    const hue = hues[f.specialKind] ?? '#d7af54';
+    const hue = f.rimColor;
     ctx.save();
     ctx.strokeStyle = hue;
     ctx.globalAlpha = specialFinal ? 0.95 : 0.65;
@@ -504,7 +583,7 @@ export function drawFighterOverlays(
     ctx.save();
     const tailX = g.hip.x - f.face * 54;
     const tailY = g.hip.y;
-    ctx.strokeStyle = '#6da6c2';
+    ctx.strokeStyle = f.rimColor;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     for (let n = 0; n < 3; n++) {

@@ -46,6 +46,7 @@ import {
   GameSettings,
   GhostTrail,
   GroundCrack,
+  HitSpark,
   HudSnapshot,
   ImpactRing,
   MoveSpec,
@@ -131,6 +132,9 @@ export class WuxiaEngine {
 
   public fighters: Fighter[] = [];
   public stage = 1;
+  public wave = 1;
+  private waveKills = 0;
+  private waveTarget = 2;
   public campaignActive = false;
   public campaignNext = false;
   public isTournamentWin = false;
@@ -139,7 +143,7 @@ export class WuxiaEngine {
   public carriedMilestone = 0;
   private survivalKills = 0;
   private survivalElapsed = 0;
-  private survivalLevelRemaining = 60;
+  private survivalLevelRemaining = 90;
   private survivalSpawnTimer = 0;
   private survivalNextSide = 1;
   private survivalPendingSides: number[] = [];
@@ -170,6 +174,8 @@ export class WuxiaEngine {
   public challengeGoal = 3;
   public announcement = '';
   public announcementTime = 0;
+  private mpMoveLabel = '';
+  private mpMoveTime = 0;
   private levelBanner = '';
   private levelBannerTime = 0;
 
@@ -182,7 +188,9 @@ export class WuxiaEngine {
   public smears: SmearArc[] = [];
   public cracks: GroundCrack[] = [];
   public slashLines: SlashLine[] = [];
+  public hitSparks: HitSpark[] = [];
   public eclipseAlpha = 0;
+  public superFlash = 0;
 
   public editingControls = false;
   private editTarget = '';
@@ -267,7 +275,11 @@ export class WuxiaEngine {
         }
       }
       if (data.progress) {
-        this.progress = { ...this.progress, ...data.progress };
+        this.progress = {
+          ...this.progress,
+          ...data.progress,
+          bestSurvival: Math.min(3, Math.max(0, Number(data.progress.bestSurvival) || 0)),
+        };
       }
     } catch {
       // Ignore corrupt storage
@@ -353,24 +365,19 @@ export class WuxiaEngine {
   private makeFighter(x: number, face: number, uid: number, styleId: number): Fighter {
     const st = FIGHTER_STYLES[clamp(styleId, 0, FIGHTER_STYLES.length - 1)];
     const isPlayer = uid === 0;
-    const isMirror = !isPlayer && st.id === this.settings.styleChoice;
-    const altPalettes = [
-      { color: '#14325c', rim: '#6ba4d9', sash: '#e8bf5a', headband: '#d45a3a' },
-      { color: '#5c1428', rim: '#e88aa0', sash: '#f7d888', headband: '#f5e8cc' },
-      { color: '#b55214', rim: '#f5a45b', sash: '#ffd25a', headband: '#6e1911' },
-      { color: '#8f5d10', rim: '#e5b350', sash: '#2a7d72', headband: '#3b1c0c' },
-    ];
-    const alt = altPalettes[(st.id + uid) % altPalettes.length];
+    const isSurvivalEnemy = !isPlayer && (this.mode === 4 || this.mode === 5);
 
-    const color = isPlayer || (!isMirror && uid === 1) ? st.color : alt.color;
-    const rim = isPlayer || (!isMirror && uid === 1) ? st.rimColor : alt.rim;
-    const sash = isPlayer || (!isMirror && uid === 1) ? st.sashColor : alt.sash;
-    const headbandColor = isPlayer || (!isMirror && uid === 1) ? st.headbandColor : alt.headband;
-    const aura = isPlayer || (!isMirror && uid === 1) ? st.auraColor : '#ff7b59';
+    // MP and 1-on-1 opponents retain their full character outfits and strict single-color attachments.
+    // Normal enemies in Survival mode render as pure all-black silhouettes while retaining gender & scale.
+    const color = isSurvivalEnemy ? '#0b0b0d' : st.color;
+    const rim = isSurvivalEnemy ? '#3a3d45' : st.rimColor;
+    const sash = isSurvivalEnemy ? '#0b0b0d' : st.sashColor;
+    const headbandColor = isSurvivalEnemy ? '#0b0b0d' : st.headbandColor;
+    const aura = isSurvivalEnemy ? '#484d57' : st.auraColor;
 
     const hbCount = st.id === 3 ? 9 : st.id === 0 ? 5 : 6;
     const ptCount = st.id === 1 ? 9 : 7;
-    const hemCount = st.id === 1 ? 9 : 7;
+    const hemCount = 9;
     const baseMaxHp = isPlayer && (this.mode === 4 || this.mode === 5) ? SURVIVAL_MAX_HP : MAX_HP;
 
     const f: Fighter = {
@@ -451,7 +458,7 @@ export class WuxiaEngine {
       rest: 0,
       chargeCd: 0,
       assistCd: 2.4 + Math.random() * 2.2,
-      naked: false,
+      naked: isSurvivalEnemy,
       attackFacing: face,
       evade: '',
       evadeT: 0,
@@ -463,16 +470,8 @@ export class WuxiaEngine {
       ponytail: createSashChain(x - face * 14, FLOOR_Y - 160 * st.heightScale, ptCount),
       waistSash: createSashChain(x - face * 8, FLOOR_Y - 82 * st.heightScale, 7),
       waistSashB: createSashChain(x - face * 12, FLOOR_Y - 80 * st.heightScale, 5),
-      hemLeft: createSashChain(
-        x + (st.id === 1 ? face * 5 : -10),
-        FLOOR_Y - 76 * st.heightScale,
-        hemCount
-      ),
-      hemRight: createSashChain(
-        x + (st.id === 1 ? -face * 6 : 10),
-        FLOOR_Y - 76 * st.heightScale,
-        hemCount
-      ),
+      hemLeft: createSashChain(x + face * 5, FLOOR_Y - 76 * st.heightScale, hemCount),
+      hemRight: createSashChain(x - face * 6, FLOOR_Y - 76 * st.heightScale, hemCount),
       springChestLag: 0,
       springHeadWhip: 0,
       squashBias: 1,
@@ -525,10 +524,15 @@ export class WuxiaEngine {
     this.smears = [];
     this.cracks = [];
     this.slashLines = [];
+    this.hitSparks = [];
     this.eclipseAlpha = 0;
+    this.superFlash = 0;
     this.survivalKills = 0;
+    this.wave = 1;
+    this.waveKills = 0;
+    this.waveTarget = this.waveEnemyCount(this.stage, 1);
     this.survivalElapsed = 0;
-    this.survivalLevelRemaining = 60;
+    this.survivalLevelRemaining = 90;
     this.survivalSpawnTimer = 0;
     this.survivalNextSide = 1;
     this.survivalPendingSides = [];
@@ -536,6 +540,8 @@ export class WuxiaEngine {
     this.survivalAttackerUid = 1;
     this.survivalTurnTimer = 1.4;
     this.nextSurvivalUid = 2;
+    this.mpMoveLabel = '';
+    this.mpMoveTime = 0;
     this.levelBanner = '';
     this.levelBannerTime = 0;
     this.clearInputs();
@@ -543,6 +549,16 @@ export class WuxiaEngine {
 
   private isSurvivalEnemy(f: Fighter): boolean {
     return (this.mode === 4 || this.mode === 5) && f !== this.fighters[0];
+  }
+
+  private waveEnemyCount(level: number, wave: number): number {
+    if (wave <= 2) return 2;
+    if (wave <= 4) return 3;
+    return level >= 2 ? 4 : 3;
+  }
+
+  private survivalProgressStep(): number {
+    return (clamp(this.stage, 1, 3) - 1) * 5 + (clamp(this.wave, 1, 5) - 1);
   }
 
   private spawnSurvivalEnemy(side: number, styleId: number): Fighter {
@@ -557,9 +573,9 @@ export class WuxiaEngine {
     const uid = this.nextSurvivalUid++;
     const face = spawnX >= px ? -1 : 1;
     const e = this.makeFighter(spawnX, face, uid, styleId);
-    // Level 1 -> Level 10 progressive toughness: ~6-7 punches at Lv1 up to ~15-16 punches at Lv10
-    const level = clamp(this.stage, 1, 10);
-    const targetEffectiveHp = 54 + (level - 1) * 9;
+    // 3 Levels x 5 Waves incremental strength: ~56 HP at Lv1 Wave 1 up to ~154 HP at Lv3 Wave 5
+    const progressStep = this.survivalProgressStep();
+    const targetEffectiveHp = 56 + progressStep * 7;
     const shortHp = Math.round(targetEffectiveHp / Math.max(0.75, e.stats.defense));
     e.hp = shortHp;
     e.maxHp = shortHp;
@@ -613,7 +629,10 @@ export class WuxiaEngine {
     this.watch = this.mode === 2 || this.mode === 5;
 
     if (isSurvival) {
-      // Levels 1-10 Survival & Watch AI Survival: bare-bodied enemies approach from both directions
+      // 3 Levels x 5 Waves Survival & Watch AI Survival
+      this.wave = 1;
+      this.waveKills = 0;
+      this.waveTarget = this.waveEnemyCount(1, 1);
       this.fighters[0].x = 1100;
       const rightEnemy = this.spawnSurvivalEnemy(1, this.settings.enemyChoice);
       const leftEnemy = this.spawnSurvivalEnemy(-1, (this.settings.enemyChoice + 1) % 4);
@@ -624,20 +643,22 @@ export class WuxiaEngine {
       this.survivalNextSide = 1;
       this.survivalPendingSides = [];
       this.cameraX = this.fighters[0].x - VIEWPORT_W * 0.5;
-      this.levelBanner = 'LEVEL 1 / 10';
-      this.levelBannerTime = 2.0;
+      this.levelBanner = 'LEVEL 1 / 3 · WAVE 1 / 5';
+      this.levelBannerTime = 2.2;
     }
 
     this.screen = 'PLAYING';
     this.running = true;
     this.over = false;
+    this.mpMoveLabel = '';
+    this.mpMoveTime = 0;
     this.announce(
       this.mode === 5
-        ? `Watch AI Survival · Level 1/10`
+        ? 'Watch AI Survival · Level 1/3 · Wave 1/5'
         : this.mode === 4
-        ? `Survival · Level 1/10 · Fight!`
-        : 'Up+Kick: Air · Down+Kick or U/V: 4-Kick Spin · Dash: Torso Launch',
-      5.5
+        ? 'Survival · Level 1/3 · Wave 1/5'
+        : 'Ready to Fight!',
+      3.5
     );
     this.emitHud();
   }
@@ -657,6 +678,23 @@ export class WuxiaEngine {
     this.emitHud();
   }
 
+  public endCurrentMode(): void {
+    this.clearInputs();
+    this.running = false;
+    this.over = true;
+    this.campaignNext = false;
+    const isSurvival = this.mode === 4 || this.mode === 5;
+    this.roundResult = isSurvival
+      ? `Mode Ended · Lv.${this.stage}/3 · Wave ${this.wave}/5`
+      : 'Mode Ended';
+    if (this.mode === 4) {
+      this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
+    }
+    this.saveState();
+    this.screen = 'RESULTS';
+    this.emitHud();
+  }
+
   public returnToMenu(): void {
     this.running = false;
     this.over = false;
@@ -664,6 +702,7 @@ export class WuxiaEngine {
     this.campaignNext = false;
     this.isTournamentWin = false;
     this.stage = 1;
+    this.wave = 1;
     this.resetMatch();
     this.configurePreviewStance();
     this.screen = 'MENU';
@@ -688,6 +727,11 @@ export class WuxiaEngine {
   public announce(msg: string, duration = 1.6): void {
     this.announcement = msg;
     this.announcementTime = duration;
+  }
+
+  private setMpMoveLabel(msg: string, duration = 2.0): void {
+    this.mpMoveLabel = msg;
+    this.mpMoveTime = duration;
   }
 
   private clearInputs(): void {
@@ -994,7 +1038,9 @@ export class WuxiaEngine {
       f.vy = -380;
     }
     if (f.specialStage === 0) {
-      this.announce(f.stats.specialNames[f.specialKind] ?? 'Wuxia Art', 2.0);
+      const spName = f.stats.specialNames[f.specialKind] ?? 'Wuxia Art';
+      this.announce(spName, 2.0);
+      if (f === this.fighters[0]) this.setMpMoveLabel(spName, 2.2);
     }
     if (f.style === 3 && (f.specialKind === 2 || f.specialKind === 0)) {
       if (f.specialKind === 2) this.eclipseAlpha = 0.52;
@@ -1072,6 +1118,7 @@ export class WuxiaEngine {
           }
         }
         this.announce('Guard Counter!', 1.1);
+        this.setMpMoveLabel('Guard Counter!', 1.5);
       }
     }
 
@@ -1171,6 +1218,7 @@ export class WuxiaEngine {
       f.specialCrossed = false;
       f.crossTime = 0;
       f.specialCharge = sk === 1 ? 0.24 : sk === 2 ? 0.12 : 0;
+      if (sk > 0) this.superFlash = sk === 2 ? 0.34 : 0.22;
       f.focus = 5.0;
       this.waves.push({
         x: f.x,
@@ -1336,6 +1384,7 @@ export class WuxiaEngine {
     this.beginAttack(f, moveId);
     if (moveId === 59 && f === this.fighters[0]) {
       this.announce('Arm-Whip Smackdown!', 1.5);
+      this.setMpMoveLabel('Arm-Whip Smackdown', 1.8);
     } else if (moveId === 20) {
       f.airComboStage = 0;
       f.y = Math.max(1, f.y);
@@ -1345,6 +1394,7 @@ export class WuxiaEngine {
       f.pendingActions = [];
       if (f === this.fighters[0]) {
         this.announce('Airborne Alternating Leg Combo!', 1.6);
+        this.setMpMoveLabel('Airborne Leg Combo', 1.8);
       }
     } else if (moveId === 48) {
       f.kickChainStage = 0;
@@ -1352,6 +1402,7 @@ export class WuxiaEngine {
       f.pendingActions = [];
       if (f === this.fighters[0]) {
         this.announce('4-Kick Spin Combo!', 1.5);
+        this.setMpMoveLabel('4-Kick Spin Combo', 1.8);
       }
     } else if (moveId === 13) {
       f.y = Math.max(1, f.y);
@@ -1359,6 +1410,7 @@ export class WuxiaEngine {
       f.aerialDrive = 0.66;
       f.vx = f.face * 590;
       this.announce('Wuxia · Sky-Rider Kick', 1.5);
+      if (f === this.fighters[0]) this.setMpMoveLabel('Sky-Rider Kick', 1.8);
     }
   }
 
@@ -1374,7 +1426,7 @@ export class WuxiaEngine {
     f.tipTrail = [];
     f.attackFacing = f.face;
     if (f === this.fighters[0]) {
-      this.announce(MOVES[id].name);
+      this.setMpMoveLabel(MOVES[id].name, 1.8);
     }
     this.audio.playSfx('whoosh', this.settings.soundEnabled, 0.25);
   }
@@ -1436,7 +1488,8 @@ export class WuxiaEngine {
       0,
       4
     );
-    const preferredGap = f.style === 0 ? 105 : f.style === 1 ? 123 : f.style === 2 ? 88 : 115;
+    const preferredGap =
+      f.style === 0 ? 105 : f.style === 1 ? 123 : f.style === 2 ? 88 : 115;
 
     if (f.retreat > 0) {
       this.setGuard(f, other.attack >= 0 && gap < 165 && f.energy >= 20 && f.guardLock <= 0);
@@ -1465,7 +1518,7 @@ export class WuxiaEngine {
         Math.sign(f.x - other.x) !== Math.sign(partner.x - other.x) &&
         Math.abs(partner.x - other.x) < 128 &&
         gap < 142;
-      const levelAggro = Math.min(0.24, (this.stage - 1) * 0.024);
+      const levelAggro = Math.min(0.42, this.survivalProgressStep() * 0.03);
 
       if (isActiveTurn) {
         // Active attacker (70% Main, 30% Bystander): proactively closes in and throws multi-hit punch/kick pressure
@@ -1694,27 +1747,23 @@ export class WuxiaEngine {
         }
         stepSashChain(f.waistSash, waistAnchor, idleWind * 0.8, 0.55, 7.8, dt);
         stepSashChain(f.waistSashB, { x: waistAnchor.x - f.face * 3, y: waistAnchor.y + 2 }, idleWind - f.face * 0.2, 0.62, 6.8, dt);
-        if (f.style === 1) {
-          stepSashChain(
-            f.hemLeft,
-            { x: waistAnchor.x + f.face * 5, y: waistAnchor.y + 3 },
-            idleWind * 0.4 + f.face * 0.14,
-            0.8,
-            7.4,
-            dt
-          );
-          stepSashChain(
-            f.hemRight,
-            { x: waistAnchor.x - f.face * 6, y: waistAnchor.y + 3 },
-            idleWind * 0.5 - f.face * 0.2,
-            0.8,
-            7.4,
-            dt
-          );
-        } else {
-          stepSashChain(f.hemLeft, { x: waistAnchor.x - 8, y: waistAnchor.y + 3 }, idleWind * 0.4 - 0.1, 0.8, 7.2, dt);
-          stepSashChain(f.hemRight, { x: waistAnchor.x + 8, y: waistAnchor.y + 3 }, idleWind * 0.4 + 0.1, 0.8, 7.2, dt);
-        }
+        const hemAnchor = lerpV(g.hip, g.waist, 0.24);
+        stepSashChain(
+          f.hemLeft,
+          { x: hemAnchor.x + f.face * 4, y: hemAnchor.y + 3 },
+          idleWind * 0.14 + f.face * 0.05,
+          6.8,
+          8.6,
+          dt
+        );
+        stepSashChain(
+          f.hemRight,
+          { x: hemAnchor.x - f.face * 4, y: hemAnchor.y + 3 },
+          idleWind * 0.18 - f.face * 0.06,
+          6.8,
+          8.6,
+          dt
+        );
       }
     }
   }
@@ -1724,6 +1773,7 @@ export class WuxiaEngine {
     this.phase += dt;
     this.shake = Math.max(0, this.shake - dt * 42);
     this.announcementTime = Math.max(0, this.announcementTime - dt);
+    this.mpMoveTime = Math.max(0, this.mpMoveTime - dt);
     this.levelBannerTime = Math.max(0, this.levelBannerTime - dt);
     this.comboTimer = Math.max(0, this.comboTimer - dt);
     if (this.comboTimer === 0) this.combo = 0;
@@ -1826,11 +1876,13 @@ export class WuxiaEngine {
         ) {
           continue;
         }
-        if (Math.abs(a.y - b.y) < 65 && Math.abs(a.x - b.x) < 58) {
+        const minSep = Math.round(52 + (a.stats.torsoScale + b.stats.torsoScale) * 11.5);
+        if (Math.abs(a.y - b.y) < 65 && Math.abs(a.x - b.x) < minSep) {
           const mid = (a.x + b.x) * 0.5;
+          const halfSep = minSep * 0.5;
           const s = a.x < b.x ? 1 : -1;
-          a.x = clamp(mid - s * 29, LEFT_EDGE, RIGHT_EDGE);
-          b.x = clamp(mid + s * 29, LEFT_EDGE, RIGHT_EDGE);
+          a.x = clamp(mid - s * halfSep, LEFT_EDGE, RIGHT_EDGE);
+          b.x = clamp(mid + s * halfSep, LEFT_EDGE, RIGHT_EDGE);
           clampMotionFeet(a);
           clampMotionFeet(b);
         }
@@ -1889,6 +1941,7 @@ export class WuxiaEngine {
     this.cameraZoom = lerp(this.cameraZoom, targetZoom, 1 - Math.exp(-dt * 5.2));
 
     this.eclipseAlpha = Math.max(0, this.eclipseAlpha - dt * 1.45);
+    this.superFlash = Math.max(0, this.superFlash - dt * 1.35);
 
     // Step VFX
     for (const e of this.effects) {
@@ -1947,6 +2000,9 @@ export class WuxiaEngine {
     for (const sl of this.slashLines) sl.life -= dt;
     this.slashLines = this.slashLines.filter((sl) => sl.life > 0);
 
+    for (const hs of this.hitSparks) hs.life -= dt;
+    this.hitSparks = this.hitSparks.filter((hs) => hs.life > 0);
+
     const isSurvival = this.mode === 4 || this.mode === 5;
     if (this.practice) {
       for (const f of this.fighters) f.hp = MAX_HP;
@@ -1966,25 +2022,40 @@ export class WuxiaEngine {
             const diedSide = Math.sign(rival.x - player.x) || (rival.face < 0 ? 1 : -1);
             this.survivalPendingSides.push(diedSide);
             this.survivalKills += 1;
+            this.waveKills += 1;
             if (player.hp > 0) {
               player.hp = Math.min(player.maxHp, player.hp + 16);
             }
-            const prevLevel = this.stage;
-            const nextLevel = Math.min(10, 1 + Math.floor(this.survivalKills / 3));
-            this.stage = nextLevel;
-            if (this.mode === 4) {
-              this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
-            }
-            if (this.survivalKills >= 30) {
-              this.announce('SURVIVAL CLEARED · LEVEL 10 VICTORY!', 4.5);
-            } else if (nextLevel > prevLevel && player.hp > 0) {
-              player.hp = Math.min(player.maxHp, player.hp + 70);
-              this.survivalLevelRemaining = 60;
-              this.audio.playSfx('power', this.settings.soundEnabled, 0.35);
-              this.levelBanner =
-                nextLevel === 10 ? 'LEVEL 10 / 10 · FINAL STAGE' : `LEVEL ${nextLevel} / 10`;
-              this.levelBannerTime = 2.2;
-              this.announce(`Survival · Level ${nextLevel}/10 · 1:00`, 2.6);
+            if (this.waveKills >= this.waveTarget) {
+              if (this.stage >= 3 && this.wave >= 5) {
+                this.announce('SURVIVAL CLEARED · ALL 3 LEVELS VICTORY!', 4.5);
+              } else if (this.wave < 5 && player.hp > 0) {
+                this.wave += 1;
+                this.waveKills = 0;
+                this.waveTarget = this.waveEnemyCount(this.stage, this.wave);
+                player.hp = Math.min(player.maxHp, player.hp + 24);
+                this.audio.playSfx('power', this.settings.soundEnabled, 0.25);
+                this.levelBanner = `LEVEL ${this.stage} / 3 · WAVE ${this.wave} / 5`;
+                this.levelBannerTime = 2.0;
+                this.announce(`Survival · Level ${this.stage}/3 · Wave ${this.wave}/5`, 2.4);
+              } else if (this.stage < 3 && player.hp > 0) {
+                this.stage += 1;
+                this.wave = 1;
+                this.waveKills = 0;
+                this.waveTarget = this.waveEnemyCount(this.stage, 1);
+                player.hp = Math.min(player.maxHp, player.hp + 85);
+                this.survivalLevelRemaining = 90;
+                if (this.mode === 4) {
+                  this.progress.bestSurvival = Math.max(this.progress.bestSurvival, this.stage);
+                }
+                this.audio.playSfx('power', this.settings.soundEnabled, 0.35);
+                this.levelBanner =
+                  this.stage === 3
+                    ? 'FINAL LEVEL 3 / 3 · WAVE 1 / 5'
+                    : `LEVEL ${this.stage} / 3 · WAVE 1 / 5`;
+                this.levelBannerTime = 2.2;
+                this.announce(`Survival · Level ${this.stage}/3 · Wave 1/5`, 2.6);
+              }
             }
           }
         }
@@ -1997,11 +2068,11 @@ export class WuxiaEngine {
         (e) => e === player || e.hp > 0 || e.reactionT <= 5.0
       );
 
-      // Spawn replacement naked enemies on the side where one just died, never stacking 2 enemies on the same side
+      // Spawn replacement silhouette enemies for the current wave (max 2 active simultaneously)
       const aliveRivals = this.fighters.slice(1).filter((e) => e.hp > 0);
       const aliveCount = aliveRivals.length;
-      const totalAccounted = this.survivalKills + aliveCount;
-      if (aliveCount < 2 && totalAccounted < 30 && player.hp > 0 && this.koTime <= 0) {
+      const waveAccounted = this.waveKills + aliveCount;
+      if (aliveCount < 2 && waveAccounted < this.waveTarget && player.hp > 0 && this.koTime <= 0) {
         this.survivalSpawnTimer -= dt;
         if (this.survivalSpawnTimer <= 0) {
           const occupiedSides = new Set(
@@ -2017,14 +2088,15 @@ export class WuxiaEngine {
           const styleId = (this.settings.styleChoice + this.nextSurvivalUid) % 4;
           const fresh = this.spawnSurvivalEnemy(side, styleId);
           this.fighters.push(fresh);
-          this.survivalSpawnTimer = 0.85;
+          this.survivalSpawnTimer = 0.75;
         }
       } else {
-        this.survivalSpawnTimer = 0.45;
+        this.survivalSpawnTimer = 0.4;
       }
     }
 
-    const survivalCleared = isSurvival && this.survivalKills >= 30;
+    const survivalCleared =
+      isSurvival && this.stage >= 3 && this.wave >= 5 && this.waveKills >= this.waveTarget;
     if (
       !this.practice &&
       (player.hp <= 0 || survivalCleared || (!isSurvival && this.fighters.slice(1).every((e) => e.hp <= 0))) &&
@@ -2032,7 +2104,7 @@ export class WuxiaEngine {
     ) {
       this.koTime = 2.8;
       this.audio.playSfx('ko', this.settings.soundEnabled);
-      this.announce(survivalCleared ? 'LEVEL 10 CLEARED · VICTORY!' : 'KNOCKOUT · Slow Motion', 4.0);
+      this.announce(survivalCleared ? 'LEVEL 3 CLEARED · VICTORY!' : 'KNOCKOUT · Slow Motion', 4.0);
       for (const f of this.fighters) {
         if (f.hp <= 0) {
           f.reaction = 'ko';
@@ -2116,8 +2188,9 @@ export class WuxiaEngine {
         }
         stepSashChain(f.waistSash, waistAnchor, -f.throwDir * 1.2, 0.58, 7.8, dt);
         stepSashChain(f.waistSashB, { x: waistAnchor.x - f.face * 3, y: waistAnchor.y + 2 }, -f.throwDir * 1.3, 0.65, 6.8, dt);
-        stepSashChain(f.hemLeft, { x: waistAnchor.x - 8, y: waistAnchor.y + 3 }, -f.throwDir * 0.9, 0.82, 7.2, dt);
-        stepSashChain(f.hemRight, { x: waistAnchor.x + 8, y: waistAnchor.y + 3 }, -f.throwDir * 0.9, 0.82, 7.2, dt);
+        const hemAnchor = lerpV(curPose.hip, curPose.waist, 0.24);
+        stepSashChain(f.hemLeft, { x: hemAnchor.x - 5, y: hemAnchor.y + 3 }, -f.throwDir * 0.35, 6.8, 8.6, dt);
+        stepSashChain(f.hemRight, { x: hemAnchor.x + 5, y: hemAnchor.y + 3 }, -f.throwDir * 0.35, 6.8, 8.6, dt);
         return;
       }
     }
@@ -2169,7 +2242,7 @@ export class WuxiaEngine {
               f.attack === 17 || f.attack === 46 || f.attack === 58
                 ? 86
                 : [32, 33, 34, 35].includes(f.attack)
-                ? 94
+                ? 102
                 : f.attack === 36
                 ? 70
                 : [52, 54, 55, 57].includes(f.attack)
@@ -2459,15 +2532,16 @@ export class WuxiaEngine {
       ) {
         const targetGap = Math.abs(clampTarget.x - f.x);
         if (targetGap < 138) {
-          const offset = f.attack === 8 ? 6 : spec.limb === 'foot' ? 14 : 20;
-          f.contactClampDist = Math.max(36, targetGap - offset);
+          const isRapidPunch = f.attack === 34 || f.attack === 35 || f.attack === 32 || f.attack === 33;
+          const handOffset = Math.round(f.stats.limbScale * 7 + clampTarget.stats.torsoScale * 12);
+          const offset = f.attack === 8 ? 6 : isRapidPunch ? handOffset + 5 : spec.limb === 'foot' ? 14 : handOffset;
+          f.contactClampDist = Math.max(30, targetGap - offset);
         } else {
           f.contactClampDist = null;
         }
       }
       const visual = resolvePose(f, this.phase);
       const tip = this.getMoveTip(visual, f.attack, spec);
-
       if (visual.extension > 0.2) {
         f.tipTrail.push({ ...tip });
         if (f.tipTrail.length > 7) f.tipTrail.shift();
@@ -2730,27 +2804,23 @@ export class WuxiaEngine {
       6.8,
       dt
     );
-    if (f.style === 1) {
-      stepSashChain(
-        f.hemLeft,
-        { x: waistAnchor.x + f.face * 5, y: waistAnchor.y + 3 },
-        windX * 0.45 + f.face * 0.14,
-        0.82,
-        7.4,
-        dt
-      );
-      stepSashChain(
-        f.hemRight,
-        { x: waistAnchor.x - f.face * 6, y: waistAnchor.y + 3 },
-        windX * 0.55 - f.face * 0.22,
-        0.82,
-        7.4,
-        dt
-      );
-    } else {
-      stepSashChain(f.hemLeft, { x: waistAnchor.x - 8, y: waistAnchor.y + 3 }, windX * 0.5 - 0.15, 0.82, 7.2, dt);
-      stepSashChain(f.hemRight, { x: waistAnchor.x + 8, y: waistAnchor.y + 3 }, windX * 0.5 + 0.15, 0.82, 7.2, dt);
-    }
+    const hemAnchor = lerpV(curPose.hip, curPose.waist, 0.24);
+    stepSashChain(
+      f.hemLeft,
+      { x: hemAnchor.x + f.face * 4, y: hemAnchor.y + 3 },
+      windX * 0.18 + f.face * 0.05,
+      6.8,
+      8.6,
+      dt
+    );
+    stepSashChain(
+      f.hemRight,
+      { x: hemAnchor.x - f.face * 4, y: hemAnchor.y + 3 },
+      windX * 0.22 - f.face * 0.06,
+      6.8,
+      8.6,
+      dt
+    );
   }
 
   private getMoveTip(g: Pose, moveId: number, spec: MoveSpec): Vec2 {
@@ -2815,9 +2885,10 @@ export class WuxiaEngine {
       attacker.attack === 55 ||
       attacker.attack === 57 ||
       attacker.attack === 58;
-    const minProg =
-      attacker.attack === 38 || attacker.attack === 43 ? 0.3 : isRapidOrSlam ? 0.16 : 0.25;
-    const maxProg = isRapidOrSlam ? 0.9 : 0.85;
+    const [minProg, maxProg] = move.activeWindow ?? [
+      attacker.attack === 38 || attacker.attack === 43 ? 0.3 : isRapidOrSlam ? 0.16 : 0.25,
+      isRapidOrSlam ? 0.78 : 0.62,
+    ];
     if (attacker.hit || progress < minProg || progress > maxProg) return null;
 
     const receiver = resolvePose(defender, this.phase);
@@ -2836,7 +2907,7 @@ export class WuxiaEngine {
 
     for (const [tA, tB, rad] of targets) {
       const res = closestDistanceBetweenSegments(old, tip, tA, tB);
-      const pad = isRapidOrSlam ? 15 : move.limb === 'foot' ? 10 : 9;
+      const pad = isRapidOrSlam ? 24 : move.limb === 'foot' ? 10 : 9;
       if (res.dist < rad + pad) {
         attacker.hit = true;
         return {
@@ -2876,6 +2947,15 @@ export class WuxiaEngine {
       heavy: true,
       color: '#f8e6b4',
       angle: Math.random() * Math.PI,
+    });
+    this.hitSparks.push({
+      x: mid.x,
+      y: mid.y,
+      angle: Math.random() * Math.PI,
+      life: 0.22,
+      maxLife: 0.22,
+      kind: 'parry',
+      color: '#ffe8a8',
     });
     this.slashLines.push(
       {
@@ -2917,7 +2997,9 @@ export class WuxiaEngine {
     const block = b.guard && frontal && id !== 8;
 
     // Lock attacker reach onto target contact plane so limbs do not extend past opponent
-    a.contactClampDist = Math.max(36, Math.abs(b.x - a.x) - (move.limb === 'foot' ? 14 : 20));
+    const handOffset = Math.round(a.stats.limbScale * 7 + b.stats.torsoScale * 12);
+    const clampOffset = id === 34 || id === 35 || id === 32 || id === 33 ? handOffset + 5 : move.limb === 'foot' ? 14 : handOffset;
+    a.contactClampDist = Math.max(30, Math.abs(b.x - a.x) - clampOffset);
 
     if (block && b.parry > 0) {
       captureTransitionFrom(a, resolvePose(a, this.phase), 0.055);
@@ -2949,6 +3031,15 @@ export class WuxiaEngine {
         color: '#88dec4',
         angle: Math.random() * Math.PI,
       });
+      this.hitSparks.push({
+        x: point.x,
+        y: point.y,
+        angle: Math.random() * Math.PI * 0.5,
+        life: 0.22,
+        maxLife: 0.22,
+        kind: 'parry',
+        color: '#a8f0dc',
+      });
       this.spawnBurst(point.x, point.y, '#6d9d8d', 16);
       this.audio.playSfx('parry', this.settings.soundEnabled);
       this.announce('Parry · Counter Opening!', 1.5);
@@ -2966,7 +3057,7 @@ export class WuxiaEngine {
 
     let damage = move.power * a.stats.power * b.stats.defense * blockMult;
     if (this.isSurvivalEnemy(a) && b === this.fighters[0]) {
-      damage *= clamp(0.74 + (this.stage - 1) * 0.024, 0.74, 0.96);
+      damage *= clamp(0.62 + this.survivalProgressStep() * 0.03, 0.62, 1.04);
     }
     if (a.specialStage >= 0) {
       const baseSp = STYLE_SPECIAL_DAMAGE[a.style]?.[a.specialKind]?.[a.specialStage] ?? move.power;
@@ -2979,6 +3070,7 @@ export class WuxiaEngine {
       damage *= 1.12;
     }
 
+    const isHeavyImpact = guardBroken || move.power >= 15 || a.specialStage >= 0;
     this.rings.push({
       x: point.x,
       y: point.y,
@@ -2988,6 +3080,18 @@ export class WuxiaEngine {
       color: guardBroken ? '#f4976c' : block ? '#b4d4c7' : '#f6d29c',
       angle: Math.random() * Math.PI,
     });
+    this.hitSparks.push({
+      x: point.x,
+      y: point.y,
+      angle: (hitDir > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.5,
+      life: isHeavyImpact ? 0.22 : 0.16,
+      maxLife: isHeavyImpact ? 0.22 : 0.16,
+      kind: guardBroken ? 'guardBreak' : block ? 'block' : isHeavyImpact ? 'heavy' : 'light',
+      color: guardBroken ? '#ff9d6e' : block ? '#9ad4be' : isHeavyImpact ? '#ffe39a' : '#f4cf8e',
+    });
+    if (guardBroken) {
+      this.superFlash = Math.max(this.superFlash, 0.24);
+    }
 
     b.hp = Math.max(0, b.hp - damage);
     if (guardBroken) {
@@ -3068,7 +3172,7 @@ export class WuxiaEngine {
     b.stun = guardBroken
       ? Math.max(1.15, move.reaction === 'fall' ? 1.58 : 1.15)
       : block
-      ? 0.075
+      ? move.blockStun ?? 0.095
       : move.reaction === 'fall'
       ? 1.58
       : 0.18;
@@ -3345,6 +3449,7 @@ export class WuxiaEngine {
       guardBroken ? '#f4976c' : block ? '#88a595' : '#d6a45b',
       guardBroken ? 18 : 12
     );
+
     const sfxKey = guardBroken
       ? 'guardBreak'
       : block
@@ -3371,10 +3476,14 @@ export class WuxiaEngine {
 
     if (guardBroken) {
       this.announce(a === this.fighters[0] ? 'Guard Broken · Wide Open!' : 'Guard Broken!', 1.8);
+      if (a === this.fighters[0]) this.setMpMoveLabel('Guard Break!', 1.8);
     } else {
-      this.announce(
-        `${a !== this.fighters[0] ? 'Rival · ' : ''}${move.name} ${block ? 'blocked' : 'landed'}`
-      );
+      const label = `${move.name} ${block ? 'blocked' : 'landed'}`;
+      if (a === this.fighters[0]) {
+        this.setMpMoveLabel(label, 1.8);
+      } else {
+        this.announce(`Rival · ${label}`);
+      }
     }
 
     if (this.practice && a === this.fighters[0] && this.combo >= this.challengeGoal && !block) {
@@ -3457,12 +3566,12 @@ export class WuxiaEngine {
 
     const isSurvival = this.mode === 4 || this.mode === 5;
     if (isSurvival) {
-      const cleared = this.survivalKills >= 30 && p.hp > 0;
+      const cleared = this.stage >= 3 && this.wave >= 5 && this.waveKills >= this.waveTarget && p.hp > 0;
       this.roundResult = cleared
-        ? 'Victory · Level 10 Cleared'
+        ? 'Victory · All 3 Levels Cleared'
         : reason === 'timeout'
-        ? `Time Up · Lv.${this.stage}/10 (${this.survivalKills} KOs)`
-        : `Defeated · Lv.${this.stage}/10 (${this.survivalKills} KOs)`;
+        ? `Time Up · Lv.${this.stage}/3 W${this.wave}/5 (${this.survivalKills} KOs)`
+        : `Defeated · Lv.${this.stage}/3 W${this.wave}/5 (${this.survivalKills} KOs)`;
       if (this.mode === 4) {
         if (cleared) this.progress.wins += 1;
         this.progress.xp += this.survivalKills * 8 + (cleared ? 80 : 0);
@@ -3471,7 +3580,9 @@ export class WuxiaEngine {
       this.saveState();
       this.screen = 'RESULTS';
       this.announce(
-        cleared ? 'Survival Cleared · All 10 Levels!' : `Survival · Level ${this.stage}/10 · ${this.survivalKills} KOs`,
+        cleared
+          ? 'Survival Cleared · All 3 Levels!'
+          : `Survival · Level ${this.stage}/3 · Wave ${this.wave}/5 · ${this.survivalKills} KOs`,
         5
       );
       this.emitHud();
@@ -3549,6 +3660,7 @@ export class WuxiaEngine {
       mode: this.mode,
       practicePartner: this.practicePartner,
       stage: this.stage,
+      wave: this.wave,
       timerText: this.countdownText(),
       timerUrgent:
         !this.practice &&
@@ -3566,7 +3678,7 @@ export class WuxiaEngine {
       rivalMaxHp: totalRivalMaxHp,
       rivalEnergy: aliveRivals[0] ? aliveRivals[0].energy : 100,
       rivalName: isSurvival
-        ? `Lv.${this.stage}/10 · ${this.survivalKills}/30 KOs`
+        ? `Lv.${this.stage}/3 · Wave ${this.wave}/5 · ${this.survivalKills} KOs`
         : rivals.length > 1
         ? `${activeRivals} Rivals`
         : FIGHTER_STYLES[this.settings.enemyChoice]?.name ?? 'The Tiger',
@@ -3575,6 +3687,7 @@ export class WuxiaEngine {
       bestCombo: this.progress.bestCombo,
       challengeGoal: this.challengeGoal,
       announcement: this.announcementTime > 0 ? this.announcement : '',
+      mpMoveLabel: this.mpMoveTime > 0 ? this.mpMoveLabel : '',
       resultTitle: this.isTournamentWin ? 'Tournament Champion' : this.roundResult,
       resultWinner: this.roundResult,
       campaignNext: this.campaignNext,
@@ -3595,9 +3708,10 @@ export class WuxiaEngine {
     drawArenaBackdrop(ctx, this.assets, this.settings.arenaChoice, this.cameraX);
     drawDriftingLeaves(ctx, this.settings.arenaChoice, this.visualTime, this.running);
 
-    if (this.eclipseAlpha > 0.01) {
+    if (this.eclipseAlpha > 0.01 || this.superFlash > 0.01) {
+      const veil = Math.min(0.45, Math.max(this.eclipseAlpha * 0.45, this.superFlash * 0.72));
       ctx.save();
-      ctx.fillStyle = `rgba(14, 12, 22, ${this.eclipseAlpha * 0.45})`;
+      ctx.fillStyle = `rgba(14, 12, 22, ${veil})`;
       ctx.fillRect(0, 0, VIEWPORT_W, VIEWPORT_H);
       ctx.restore();
     }
@@ -3619,7 +3733,7 @@ export class WuxiaEngine {
 
     drawGroundCracks(ctx, this.cracks);
     drawSmearArcs(ctx, this.smears);
-    drawVfx(ctx, this.effects, this.rings, this.waves, this.blood, this.trails, this.slashLines);
+    drawVfx(ctx, this.effects, this.rings, this.waves, this.blood, this.trails, this.slashLines, this.hitSparks);
 
     // 3. Draw fighters (defeated survival rivals remain flat on the floor for 5s, fading out over the final 0.7s)
     for (const f of this.fighters) {
@@ -3651,7 +3765,7 @@ export class WuxiaEngine {
         drawFightingAura(ctx, f, g, this.phase, auraIntensity);
       }
 
-      drawFluidFighter(ctx, f, g, f.color, f.rimColor, f.sashColor, f.face, f.gender, 1.0);
+      drawFluidFighter(ctx, f, g, f.color, f.rimColor, f.sashColor, f.face, f.gender, 1.0, undefined, undefined, undefined, this.phase);
       drawFighterOverlays(ctx, f, g, this.phase, this.specialFinal(f));
       ctx.restore();
 
